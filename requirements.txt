@@ -1,0 +1,37 @@
+# WuChat RAG Dependencies
+# Note: Python 3.10+ is required (specified in Dockerfile base image)
+
+# Vector store
+chromadb>=0.4.0
+
+# Embeddings (local)
+sentence-transformers>=2.2.0
+torch>=2.0.0  # Required by sentence-transformers
+
+# LLM client
+requests>=2.31.0
+
+# Streamlit UI
+streamlit>=1.28.0
+
+# Environment management (optional but recommended)
+python-dotenv>=1.0.0
+
+# Logging and utilities
+typing-extensions>=4.5.0  # For better type hints on older Python versions
+
+# BM25 keyword search for hybrid retrieval
+rank-bm25>=0.2.2
+
+# Reranker model (BGE reranker)
+transformers>=4.30.0  # For BGE reranker model
+accelerate>=0.20.0  # For efficient model loading
+
+# PDF processing
+pypdf>=3.0.0  # For PDF document loading
+
+# FastAPI backend (optional - for REST API)
+fastapi>=0.104.0  # FastAPI framework for REST API
+uvicorn[standard]>=0.24.0  # ASGI server for FastAPI
+pydantic>=2.0.0  # Data validation (required by FastAPI)
+

@@ -1,0 +1,525 @@
+"""Vector store implementation using Chroma for document embeddings and retrieval.
+
+Provides functions to build the index, refresh it, and retrieve relevant chunks.
+"""
+
+import logging
+from pathlib import Path
+from typing import List, Optional, Tuple, Dict, Any
+
+try:
+    import chromadb
+    from chromadb.config import Settings as ChromaSettings
+    CHROMA_AVAILABLE = True
+except ImportError:
+    CHROMA_AVAILABLE = False
+    chromadb = None  # type: ignore
+
+try:
+    from sentence_transformers import SentenceTransformer
+    SENTENCE_TRANSFORMERS_AVAILABLE = True
+except ImportError:
+    SENTENCE_TRANSFORMERS_AVAILABLE = False
+    SentenceTransformer = None  # type: ignore
+
+try:
+    from rank_bm25 import BM25Okapi
+    BM25_AVAILABLE = True
+except ImportError:
+    BM25_AVAILABLE = False
+    BM25Okapi = None  # type: ignore
+
+from .config import settings
+from .ingest import DocumentChunk, load_documents_from_folder
+
+logger = logging.getLogger(__name__)
+
+
+class EmbeddingModel:
+    """Wrapper around sentence-transformers for local embeddings.
+    
+    Automatically downloads models from Hugging Face if not cached locally.
+    Supports any sentence-transformers model or compatible Hugging Face model.
+    """
+    
+    def __init__(self, model_name: str, device: str = "cpu"):
+        """Initialize embedding model.
+        
+        Args:
+            model_name: Name of sentence-transformers model from Hugging Face
+                       (e.g., "sentence-transformers/all-MiniLM-L6-v2" or 
+                       any Hugging Face model identifier)
+            device: "cpu" or "cuda"
+        
+        Raises:
+            ImportError: If sentence-transformers is not installed
+            OSError: If model download fails
+        """
+        if not SENTENCE_TRANSFORMERS_AVAILABLE:
+            raise ImportError(
+                "sentence-transformers is required. Install with: "
+                "pip install sentence-transformers"
+            )
+        
+        logger.info(f"Loading embedding model from Hugging Face: {model_name}")
+        logger.info(f"Device: {device} (model will be downloaded if not cached)")
+        
+        try:
+            # SentenceTransformer automatically downloads from Hugging Face
+            # if the model is not already cached locally
+            # It will show download progress automatically
+            self.model = SentenceTransformer(
+                model_name, 
+                device=device,
+                trust_remote_code=False  # Security: don't execute arbitrary code
+            )
+            self.model_name = model_name
+            logger.info(f"✓ Successfully loaded embedding model: {model_name}")
+            
+            # Log model info
+            if hasattr(self.model, 'get_sentence_embedding_dimension'):
+                dim = self.model.get_sentence_embedding_dimension()
+                logger.info(f"  Model dimension: {dim}")
+        except Exception as e:
+            logger.error(f"Failed to load embedding model '{model_name}': {e}")
+            logger.error(
+                f"Make sure the model name is correct and accessible on Hugging Face. "
+                f"Model name should be in format: 'sentence-transformers/MODEL_NAME' or "
+                f"a valid Hugging Face model identifier."
+            )
+            raise
+    
+    def embed(self, texts: List[str]) -> List[List[float]]:
+        """Generate embeddings for a list of texts.
+        
+        Args:
+            texts: List of text strings to embed
+            
+        Returns:
+            List of embedding vectors (each is a list of floats)
+        """
+        if not texts:
+            return []
+        
+        embeddings = self.model.encode(texts, show_progress_bar=False)
+        # Convert numpy array to list of lists
+        return [emb.tolist() for emb in embeddings]
+
+
+class ChromaVectorStore:
+    """Vector store implementation using Chroma."""
+    
+    def __init__(self, persist_directory: Path, collection_name: str = "wuchat_docs"):
+        """Initialize Chroma vector store.
+        
+        Args:
+            persist_directory: Directory to persist Chroma database
+            collection_name: Name of the Chroma collection
+        """
+        if not CHROMA_AVAILABLE:
+            raise ImportError(
+                "chromadb is required. Install with: pip install chromadb"
+            )
+        
+        self.persist_directory = persist_directory
+        self.collection_name = collection_name
+        
+        # Initialize Chroma client with persistence
+        self.client = chromadb.PersistentClient(
+            path=str(persist_directory),
+            settings=ChromaSettings(
+                anonymized_telemetry=False,
+                allow_reset=True
+            )
+        )
+        
+        # Get or create collection
+        self.collection = self.client.get_or_create_collection(
+            name=collection_name,
+            metadata={"description": "WuChat RAG document embeddings"}
+        )
+        
+        # BM25 index for keyword search (initialized lazily)
+        self._bm25_index: Optional[BM25Okapi] = None
+        self._bm25_chunk_texts: List[str] = []
+        self._bm25_chunk_ids: List[str] = []
+        
+        # Build BM25 index if collection has documents
+        if self.collection.count() > 0:
+            self._update_bm25_index()
+        
+        logger.info(f"Initialized Chroma vector store at {persist_directory}")
+    
+    def add_chunks(
+        self,
+        chunks: List[DocumentChunk],
+        embeddings: List[List[float]]
+    ) -> None:
+        """Add document chunks with embeddings to the vector store.
+        
+        Args:
+            chunks: List of document chunks
+            embeddings: List of embedding vectors (one per chunk)
+        """
+        if len(chunks) != len(embeddings):
+            raise ValueError("Number of chunks must match number of embeddings")
+        
+        if not chunks:
+            return
+        
+        # Prepare data for Chroma
+        ids = [f"{chunk.source_file}_{chunk.chunk_index}" for chunk in chunks]
+        texts = [chunk.text for chunk in chunks]
+        metadatas = [
+            {
+                "source_file": chunk.source_file,
+                "chunk_index": chunk.chunk_index,
+                "page_number": chunk.page_number if chunk.page_number else "",
+                "start_char": chunk.start_char if chunk.start_char else "",
+                "end_char": chunk.end_char if chunk.end_char else "",
+            }
+            for chunk in chunks
+        ]
+        
+        # Add to collection
+        self.collection.add(
+            ids=ids,
+            embeddings=embeddings,
+            documents=texts,
+            metadatas=metadatas
+        )
+        
+        # Update BM25 index
+        self._update_bm25_index()
+        
+        logger.info(f"Added {len(chunks)} chunks to vector store")
+    
+    def _update_bm25_index(self) -> None:
+        """Update or rebuild the BM25 index from current collection."""
+        if not BM25_AVAILABLE:
+            logger.warning("rank-bm25 not available, skipping BM25 index update")
+            return
+        
+        try:
+            # Get all documents from collection
+            all_results = self.collection.get()
+            
+            if not all_results["documents"]:
+                self._bm25_index = None
+                self._bm25_chunk_texts = []
+                self._bm25_chunk_ids = []
+                return
+            
+            # Tokenize documents for BM25
+            tokenized_docs = []
+            chunk_texts = []
+            chunk_ids = []
+            
+            for i, doc in enumerate(all_results["documents"]):
+                # Simple tokenization (split on whitespace and lowercase)
+                tokens = doc.lower().split()
+                tokenized_docs.append(tokens)
+                chunk_texts.append(doc)
+                chunk_ids.append(all_results["ids"][i])
+            
+            # Build BM25 index
+            self._bm25_index = BM25Okapi(tokenized_docs)
+            self._bm25_chunk_texts = chunk_texts
+            self._bm25_chunk_ids = chunk_ids
+            
+            logger.debug(f"Updated BM25 index with {len(chunk_texts)} chunks")
+        except Exception as e:
+            logger.warning(f"Failed to update BM25 index: {e}")
+            self._bm25_index = None
+    
+    def _bm25_search(
+        self,
+        query: str,
+        k: int = 10
+    ) -> List[Tuple[str, float]]:
+        """Perform BM25 keyword search.
+        
+        Args:
+            query: Search query string
+            k: Number of results to return
+            
+        Returns:
+            List of tuples (chunk_id, bm25_score)
+        """
+        if not BM25_AVAILABLE or not self._bm25_index:
+            return []
+        
+        try:
+            # Tokenize query
+            query_tokens = query.lower().split()
+            
+            # Get BM25 scores
+            scores = self._bm25_index.get_scores(query_tokens)
+            
+            # Create list of (chunk_id, score) tuples
+            results = list(zip(self._bm25_chunk_ids, scores))
+            
+            # Sort by score (descending) and return top k
+            results.sort(key=lambda x: x[1], reverse=True)
+            results = results[:k]
+            
+            # Filter out zero scores
+            results = [(chunk_id, score) for chunk_id, score in results if score > 0]
+            
+            logger.debug(f"BM25 search returned {len(results)} results for query: {query[:50]}")
+            return results
+        except Exception as e:
+            logger.warning(f"BM25 search failed: {e}")
+            return []
+    
+    def retrieve(
+        self,
+        query_embedding: List[float],
+        k: int = 5,
+        score_threshold: float = 0.3,
+        query_text: Optional[str] = None,
+        use_bm25: bool = True
+    ) -> List[Tuple[DocumentChunk, float]]:
+        """Retrieve most relevant chunks using hybrid semantic + BM25 search.
+        
+        Args:
+            query_embedding: Query embedding vector for semantic search
+            k: Maximum number of results to return
+            score_threshold: Minimum similarity score (0-1)
+            query_text: Original query text for BM25 keyword search
+            use_bm25: Whether to use BM25 hybrid search (default: True)
+            
+        Returns:
+            List of tuples (DocumentChunk, combined_score), sorted by relevance
+        """
+        if self.collection.count() == 0:
+            logger.warning("Vector store is empty")
+            return []
+        
+        # Strategy 1: Semantic search
+        semantic_results = self.collection.query(
+            query_embeddings=[query_embedding],
+            n_results=min(k * 2, self.collection.count())  # Get more for combination
+        )
+        
+        # Build semantic scores map
+        semantic_scores: Dict[str, float] = {}
+        chunk_data: Dict[str, Dict[str, Any]] = {}
+        
+        if semantic_results["ids"] and semantic_results["ids"][0]:
+            for i, chunk_id in enumerate(semantic_results["ids"][0]):
+                distance = semantic_results["distances"][0][i] if semantic_results["distances"] else 1.0
+                similarity = max(0.0, 1.0 - distance)
+                
+                if similarity >= score_threshold:
+                    semantic_scores[chunk_id] = similarity
+                    chunk_data[chunk_id] = {
+                        "metadata": semantic_results["metadatas"][0][i] if semantic_results["metadatas"] else {},
+                        "document": semantic_results["documents"][0][i] if semantic_results["documents"] else ""
+                    }
+        
+        # Strategy 2: BM25 keyword search (if enabled and query text provided)
+        bm25_scores: Dict[str, float] = {}
+        if use_bm25 and query_text and BM25_AVAILABLE:
+            bm25_results = self._bm25_search(query_text, k=k * 2)
+            
+            # Normalize BM25 scores to 0-1 range
+            if bm25_results:
+                max_bm25 = max(score for _, score in bm25_results) if bm25_results else 1.0
+                if max_bm25 > 0:
+                    for chunk_id, score in bm25_results:
+                        bm25_scores[chunk_id] = score / max_bm25  # Normalize to 0-1
+        
+        # Combine results: get all unique chunk IDs
+        all_chunk_ids = set(semantic_scores.keys()) | set(bm25_scores.keys())
+        
+        # Combine scores with weighted average
+        combined_chunks: List[Tuple[DocumentChunk, float]] = []
+        
+        for chunk_id in all_chunk_ids:
+            semantic_score = semantic_scores.get(chunk_id, 0.0)
+            bm25_score = bm25_scores.get(chunk_id, 0.0)
+            
+            # Weighted combination: 60% semantic, 40% BM25 (balance semantic understanding with keyword matching)
+            # Semantic search captures meaning better, BM25 helps with exact keyword matches
+            if bm25_score > 0:
+                combined_score = 0.6 * semantic_score + 0.4 * bm25_score
+            else:
+                combined_score = semantic_score  # Use semantic only if no BM25 match
+            
+            # Only include if above threshold
+            if combined_score >= score_threshold:
+                data = chunk_data.get(chunk_id)
+                if not data:
+                    # Need to fetch from collection
+                    try:
+                        result = self.collection.get(ids=[chunk_id])
+                        if result["documents"]:
+                            data = {
+                                "metadata": result["metadatas"][0] if result["metadatas"] else {},
+                                "document": result["documents"][0]
+                            }
+                    except Exception as e:
+                        logger.warning(f"Failed to fetch chunk {chunk_id}: {e}")
+                        continue
+                
+                if data:
+                    chunk = DocumentChunk(
+                        text=data["document"],
+                        source_file=data["metadata"].get("source_file", "unknown"),
+                        chunk_index=data["metadata"].get("chunk_index", 0),
+                        page_number=data["metadata"].get("page_number") or None,
+                        start_char=data["metadata"].get("start_char") or None,
+                        end_char=data["metadata"].get("end_char") or None,
+                    )
+                    combined_chunks.append((chunk, combined_score))
+        
+        # Sort by combined score (descending)
+        combined_chunks.sort(key=lambda x: x[1], reverse=True)
+        
+        # Limit to top k results
+        combined_chunks = combined_chunks[:k]
+        
+        logger.debug(
+            f"Hybrid retrieval: {len(combined_chunks)} chunks "
+            f"(semantic: {len(semantic_scores)}, BM25: {len(bm25_scores)})"
+        )
+        return combined_chunks
+    
+    def clear(self) -> None:
+        """Clear all documents from the vector store."""
+        try:
+            self.client.delete_collection(name=self.collection_name)
+            self.collection = self.client.get_or_create_collection(
+                name=self.collection_name,
+                metadata={"description": "WuChat RAG document embeddings"}
+            )
+            # Clear BM25 index
+            self._bm25_index = None
+            self._bm25_chunk_texts = []
+            self._bm25_chunk_ids = []
+            logger.info("Cleared vector store")
+        except Exception as e:
+            logger.error(f"Error clearing vector store: {e}")
+            raise
+    
+    def count(self) -> int:
+        """Get number of chunks in the vector store."""
+        return self.collection.count()
+    
+    def get_chunk_by_index(
+        self,
+        source_file: str,
+        chunk_index: int
+    ) -> Optional[DocumentChunk]:
+        """Get a specific chunk by source file and chunk index.
+        
+        Args:
+            source_file: Source file name
+            chunk_index: Chunk index within the document
+            
+        Returns:
+            DocumentChunk if found, None otherwise
+        """
+        try:
+            # Use the same ID format as when chunks are added
+            chunk_id = f"{source_file}_{chunk_index}"
+            results = self.collection.get(ids=[chunk_id])
+            
+            if results["documents"] and len(results["documents"]) > 0:
+                metadata = results["metadatas"][0] if results["metadatas"] else {}
+                return DocumentChunk(
+                    text=results["documents"][0],
+                    source_file=metadata.get("source_file", source_file),
+                    chunk_index=metadata.get("chunk_index", chunk_index),
+                    page_number=metadata.get("page_number") or None,
+                    start_char=metadata.get("start_char") or None,
+                    end_char=metadata.get("end_char") or None,
+                )
+            return None
+        except Exception as e:
+            logger.debug(f"Chunk {chunk_index} from {source_file} not found: {e}")
+            return None
+
+
+def build_index(
+    docs_folder: Optional[Path] = None,
+    force_rebuild: bool = False
+) -> Tuple[ChromaVectorStore, EmbeddingModel]:
+    """Build or refresh the vector store index.
+    
+    Args:
+        docs_folder: Optional override for docs folder
+        force_rebuild: If True, clear existing index before rebuilding
+        
+    Returns:
+        Tuple of (vector_store, embedding_model) instances
+    """
+    # Initialize embedding model
+    embedding_model = EmbeddingModel(
+        model_name=settings.EMBEDDING_MODEL_NAME,
+        device=settings.EMBEDDING_DEVICE
+    )
+    
+    # Initialize vector store
+    vector_store = ChromaVectorStore(
+        persist_directory=settings.CHROMA_PERSIST_DIR,
+        collection_name="wuchat_docs"
+    )
+    
+    # Check if rebuild is needed
+    if force_rebuild:
+        logger.info("Force rebuild requested, clearing existing index")
+        vector_store.clear()
+    
+    # Load documents
+    chunks = load_documents_from_folder(docs_folder)
+    
+    if not chunks:
+        logger.warning("No chunks to index")
+        return vector_store, embedding_model
+    
+    # Generate embeddings
+    logger.info(f"Generating embeddings for {len(chunks)} chunks...")
+    texts = [chunk.text for chunk in chunks]
+    embeddings = embedding_model.embed(texts)
+    
+    # Add to vector store
+    if force_rebuild or vector_store.count() == 0:
+        vector_store.add_chunks(chunks, embeddings)
+        logger.info("Index build complete")
+    else:
+        logger.info("Index already exists, skipping rebuild. Use force_rebuild=True to rebuild")
+    
+    return vector_store, embedding_model
+
+
+def refresh_index_if_needed(
+    vector_store: ChromaVectorStore,
+    embedding_model: EmbeddingModel
+) -> None:
+    """Refresh index if documents have changed (simple check by count).
+    
+    Args:
+        vector_store: Existing vector store instance
+        embedding_model: Existing embedding model instance
+        
+    Note: This is a simple implementation. A production system would check
+    file modification times or use a hash-based approach.
+    """
+    current_chunks = load_documents_from_folder()
+    
+    # Simple heuristic: if chunk count differs significantly, rebuild
+    if vector_store.count() == 0:
+        logger.info("Index is empty, rebuilding...")
+        texts = [chunk.text for chunk in current_chunks]
+        embeddings = embedding_model.embed(texts)
+        vector_store.clear()
+        vector_store.add_chunks(current_chunks, embeddings)
+    elif abs(len(current_chunks) - vector_store.count()) > len(current_chunks) * 0.1:
+        logger.info("Document count changed significantly, rebuilding index...")
+        texts = [chunk.text for chunk in current_chunks]
+        embeddings = embedding_model.embed(texts)
+        vector_store.clear()
+        vector_store.add_chunks(current_chunks, embeddings)
+
