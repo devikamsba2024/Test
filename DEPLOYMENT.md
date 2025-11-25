@@ -8,6 +8,34 @@ This guide covers deploying WuChat RAG to various platforms.
 - Or Python 3.10+ with pip (for direct deployment)
 - OpenRouter API key (required)
 
+## Quick Start (Docker Compose)
+
+```bash
+# 1. Clone the repo
+git clone https://github.com/devikamsba2024/wuchat_v1_RAG.git
+cd wuchat_v1_RAG
+
+# 2. Copy env file and configure it
+cp env.example .env
+vi .env   # or your preferred editor; set OPENROUTER_API_KEY, DOCS_HOST_PATH, etc.
+
+# 3. Prepare documents folder (outside repo)
+mkdir -p ~/Documents/wuchat_docs
+# Add your Markdown/PDF files to ~/Documents/wuchat_docs
+
+# 4. (Optional) Update .env -> DOCS_HOST_PATH if you used a custom path
+
+# 5. Build and start
+docker compose up -d
+
+# 6. Open the app
+open http://localhost:8501   # or use your browser manually
+
+# 7. Logs & shutdown
+docker compose logs -f
+docker compose down
+```
+
 ## Deployment Options
 
 ### Option 1: Docker Compose (Recommended for Local/Server)
@@ -16,7 +44,8 @@ This guide covers deploying WuChat RAG to various platforms.
 
 1. **Clone and navigate to project:**
    ```bash
-   cd wuchat_rag
+   git clone https://github.com/devikamsba2024/wuchat_v1_RAG.git
+   cd wuchat_v1_RAG
    ```
 
 2. **Create `.env` file:**
