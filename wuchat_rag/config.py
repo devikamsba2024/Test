@@ -43,11 +43,14 @@ class Settings:
     VECTORSTORE_TYPE: str = "chroma"
     CHROMA_PERSIST_DIR: Path = Path("./chroma_db")
     
-    # LLM configuration (OpenRouter)
-    LLM_PROVIDER: str = "openrouter"
+    # LLM configuration
+    LLM_PROVIDER: str = "openrouter"  # Supported: openrouter, vllm
     OPENROUTER_API_KEY: Optional[str] = None
     OPENROUTER_MODEL: str = "openai/gpt-4o-mini"  # Can be changed via env
     OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
+    LOCAL_LLM_BASE_URL: str = "http://localhost:8000/v1"  # vLLM OpenAI-compatible server
+    LOCAL_LLM_MODEL: str = "local-llm"
+    LOCAL_LLM_API_KEY: Optional[str] = None  # Optional bearer for secured local endpoints
     LLM_TIMEOUT_SECONDS: int = 30
     LLM_TEMPERATURE: float = 0.1  # Lower for more deterministic RAG answers
     LLM_MAX_TOKENS: int = 1000
@@ -95,12 +98,20 @@ class Settings:
             self.CHROMA_PERSIST_DIR = Path(persist_dir)
         
         # OpenRouter
+        if provider := os.getenv("WUCHAT_LLM_PROVIDER"):
+            self.LLM_PROVIDER = provider.lower()
         if api_key := os.getenv("OPENROUTER_API_KEY"):
             self.OPENROUTER_API_KEY = api_key
         if model := os.getenv("OPENROUTER_MODEL"):
             self.OPENROUTER_MODEL = model
         if base_url := os.getenv("OPENROUTER_BASE_URL"):
             self.OPENROUTER_BASE_URL = base_url
+        if local_base := os.getenv("LOCAL_LLM_BASE_URL"):
+            self.LOCAL_LLM_BASE_URL = local_base
+        if local_model := os.getenv("LOCAL_LLM_MODEL"):
+            self.LOCAL_LLM_MODEL = local_model
+        if local_api_key := os.getenv("LOCAL_LLM_API_KEY"):
+            self.LOCAL_LLM_API_KEY = local_api_key
         
         # LLM parameters
         if timeout := os.getenv("WUCHAT_LLM_TIMEOUT"):
@@ -163,10 +174,10 @@ class Settings:
         Raises:
             ValueError: If required settings are missing
         """
-        if not self.OPENROUTER_API_KEY:
+        if self.LLM_PROVIDER.lower() == "openrouter" and not self.OPENROUTER_API_KEY:
             raise ValueError(
-                "OPENROUTER_API_KEY environment variable is required. "
-                "Please set it in your .env file or environment."
+                "OPENROUTER_API_KEY environment variable is required when using the "
+                "OpenRouter provider. Please set it in your .env file or environment."
             )
 
 

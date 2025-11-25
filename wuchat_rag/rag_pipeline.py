@@ -10,7 +10,7 @@ from dataclasses import dataclass, asdict
 
 from .config import settings
 from .vectorstore import ChromaVectorStore, EmbeddingModel
-from .llm_client import OpenRouterClient, get_llm_client
+from .llm_client import LLMClient, get_llm_client
 from .security import (
     validate_query,
     sanitize_query,
@@ -56,7 +56,7 @@ class RAGPipeline:
         self,
         vector_store: ChromaVectorStore,
         embedding_model: EmbeddingModel,
-        llm_client: Optional[OpenRouterClient] = None
+        llm_client: Optional[LLMClient] = None
     ):
         """Initialize RAG pipeline.
         
@@ -385,7 +385,7 @@ def answer_question(
     user_query: str,
     vector_store: ChromaVectorStore,
     embedding_model: EmbeddingModel,
-    llm_client: Optional[OpenRouterClient] = None
+    llm_client: Optional[LLMClient] = None
 ) -> Dict:
     """High-level convenience function to answer a question.
     

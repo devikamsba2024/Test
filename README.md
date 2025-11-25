@@ -40,6 +40,9 @@ All configuration is done via environment variables (see `.env.example`). Key se
 - `WUCHAT_DOCS_ROOT`: Path to folder containing PDF documents (default: `/data/wuchat_docs`)
 - `OPENROUTER_MODEL`: Model to use (default: `openai/gpt-4o-mini`)
 - `WUCHAT_EMBEDDING_MODEL`: Embedding model (default: `sentence-transformers/all-MiniLM-L6-v2`)
+- `WUCHAT_LLM_PROVIDER`: `openrouter` (default) or `vllm` for local LLMs
+- `LOCAL_LLM_BASE_URL`: Base URL for your vLLM/OpenAI-compatible server (default: `http://localhost:8000/v1`)
+- `LOCAL_LLM_MODEL`: Local model name exposed by your vLLM server
 
 ## Usage
 

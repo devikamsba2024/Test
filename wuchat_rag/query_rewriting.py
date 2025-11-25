@@ -6,7 +6,7 @@ Uses LLM to rewrite queries into better search queries before retrieval.
 import logging
 from typing import Optional
 
-from .llm_client import OpenRouterClient, get_llm_client
+from .llm_client import LLMClient, get_llm_client
 from .config import settings
 from .security import sanitize_for_logging
 
@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 def rewrite_query_with_llm(
     query: str,
-    llm_client: Optional[OpenRouterClient] = None,
+    llm_client: Optional[LLMClient] = None,
     use_rewriting: bool = True
 ) -> str:
     """Rewrite query using LLM for better retrieval.

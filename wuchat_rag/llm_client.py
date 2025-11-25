@@ -1,4 +1,4 @@
-"""LLM client wrapper for OpenRouter API.
+"""LLM client wrapper supporting OpenRouter and local vLLM endpoints.
 
 Provides a clean interface for calling LLM APIs with proper error handling,
 timeouts, and security considerations.
@@ -21,44 +21,72 @@ from .security import sanitize_for_logging
 logger = logging.getLogger(__name__)
 
 
-class OpenRouterClient:
-    """Client for OpenRouter API."""
+class LLMClient:
+    """Generic LLM client with support for OpenRouter and local vLLM endpoints."""
     
     def __init__(
         self,
+        provider: Optional[str] = None,
         api_key: Optional[str] = None,
         model: Optional[str] = None,
         base_url: Optional[str] = None,
         timeout: int = 30
     ):
-        """Initialize OpenRouter client.
+        """Initialize LLM client.
         
         Args:
-            api_key: OpenRouter API key (defaults to settings.OPENROUTER_API_KEY)
-            model: Model name (defaults to settings.OPENROUTER_MODEL)
-            base_url: API base URL (defaults to settings.OPENROUTER_BASE_URL)
+            provider: LLM provider ("openrouter" or "vllm")
+            api_key: API key if required (defaults based on provider)
+            model: Model name (defaults based on provider)
+            base_url: API base URL (defaults based on provider)
             timeout: Request timeout in seconds
             
         Raises:
-            ValueError: If API key is not provided
+            ValueError: If configuration is invalid
         """
         if not REQUESTS_AVAILABLE:
             raise ImportError(
                 "requests is required. Install with: pip install requests"
             )
         
-        # Validate settings before using
+        # Normalize provider
+        self.provider = (provider or settings.LLM_PROVIDER).lower()
+        
+        # Validate settings according to provider
         settings.validate()
         
-        self.api_key = api_key or settings.OPENROUTER_API_KEY
-        if not self.api_key:
-            raise ValueError("OpenRouter API key is required")
+        if self.provider == "openrouter":
+            self.api_key = api_key or settings.OPENROUTER_API_KEY
+            if not self.api_key:
+                raise ValueError("OpenRouter API key is required")
+            self.model = model or settings.OPENROUTER_MODEL
+            self.base_url = (base_url or settings.OPENROUTER_BASE_URL).rstrip("/")
+            self.headers = {
+                "Authorization": f"Bearer {self.api_key}",
+                "Content-Type": "application/json",
+                "HTTP-Referer": "https://github.com/wuchat-rag",
+                "X-Title": "WuChat RAG",
+            }
+        elif self.provider == "vllm":
+            self.api_key = api_key or settings.LOCAL_LLM_API_KEY
+            self.model = model or settings.LOCAL_LLM_MODEL
+            self.base_url = (base_url or settings.LOCAL_LLM_BASE_URL).rstrip("/")
+            self.headers = {
+                "Content-Type": "application/json"
+            }
+            if self.api_key:
+                self.headers["Authorization"] = f"Bearer {self.api_key}"
+        else:
+            raise ValueError(
+                f"Unsupported LLM provider '{self.provider}'. "
+                "Supported providers: openrouter, vllm."
+            )
         
-        self.model = model or settings.OPENROUTER_MODEL
-        self.base_url = (base_url or settings.OPENROUTER_BASE_URL).rstrip("/")
         self.timeout = timeout
         
-        logger.info(f"Initialized OpenRouter client with model: {self.model}")
+        logger.info(
+            f"Initialized LLM client with provider={self.provider}, model={self.model}"
+        )
     
     def generate(
         self,
@@ -67,7 +95,7 @@ class OpenRouterClient:
         temperature: Optional[float] = None,
         max_tokens: Optional[int] = None,
     ) -> str:
-        """Generate text completion using OpenRouter API.
+        """Generate text completion using configured LLM provider.
         
         Args:
             prompt: User prompt
@@ -111,17 +139,9 @@ class OpenRouterClient:
             "max_tokens": max_tokens,
         }
         
-        # Prepare headers
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-            "HTTP-Referer": "https://github.com/wuchat-rag",  # Optional: identify your app
-            "X-Title": "WuChat RAG",  # Optional: identify your app
-        }
-        
         # Log request (without secrets)
         logger.debug(
-            f"Calling OpenRouter API: model={self.model}, "
+            f"Calling LLM provider '{self.provider}': model={self.model}, "
             f"prompt_length={len(prompt)}, "
             f"temperature={temperature}"
         )
@@ -130,10 +150,11 @@ class OpenRouterClient:
         
         try:
             # Make API request
+            endpoint = f"{self.base_url}/chat/completions"
             response = requests.post(
-                f"{self.base_url}/chat/completions",
+                endpoint,
                 json=payload,
-                headers=headers,
+                headers=self.headers,
                 timeout=self.timeout
             )
             
@@ -160,33 +181,31 @@ class OpenRouterClient:
             return result_text.strip()
         
         except requests.exceptions.Timeout:
-            logger.error(f"OpenRouter API request timed out after {self.timeout}s")
+            logger.error(f"LLM request timed out after {self.timeout}s")
             raise TimeoutError(f"LLM request timed out after {self.timeout} seconds")
         
         except requests.exceptions.RequestException as e:
-            logger.error(f"OpenRouter API request failed: {e}")
+            logger.error(f"LLM API request failed: {e}")
             # Security: Don't leak API errors with sensitive info to caller
             raise ValueError("Failed to generate response from LLM. Please try again.")
         
         except (KeyError, ValueError, IndexError) as e:
-            logger.error(f"Error parsing OpenRouter response: {e}")
+            logger.error(f"Error parsing LLM response: {e}")
             raise ValueError("Invalid response format from LLM API")
         
         except Exception as e:
-            logger.error(f"Unexpected error calling OpenRouter: {e}")
+            logger.error(f"Unexpected error during LLM generation: {e}")
             raise ValueError("Unexpected error during LLM generation")
 
 
-def get_llm_client() -> OpenRouterClient:
-    """Get a configured LLM client instance.
+def get_llm_client() -> LLMClient:
+    """Get a configured LLM client instance based on settings.
     
     Returns:
-        OpenRouterClient instance using settings from config
+        LLMClient instance using settings from config
     """
-    return OpenRouterClient(
-        api_key=settings.OPENROUTER_API_KEY,
-        model=settings.OPENROUTER_MODEL,
-        base_url=settings.OPENROUTER_BASE_URL,
+    return LLMClient(
+        provider=settings.LLM_PROVIDER,
         timeout=settings.LLM_TIMEOUT_SECONDS
     )
 
