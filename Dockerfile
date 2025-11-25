@@ -6,6 +6,10 @@ FROM python:3.11-slim as builder
 # Set working directory
 WORKDIR /app
 
+# Configure HTTPS sources for Debian (fixes HTTP mirror access issues)
+RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources 2>/dev/null || \
+    sed -i 's|http://.*.debian.org|https://deb.debian.org|g' /etc/apt/sources.list 2>/dev/null || true
+
 # Install system dependencies
 RUN apt-get update && apt-get install -y \
     build-essential \
@@ -23,6 +27,10 @@ RUN pip install --no-cache-dir --upgrade pip && \
 FROM python:3.11-slim
 
 WORKDIR /app
+
+# Configure HTTPS sources for Debian (fixes HTTP mirror access issues)
+RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources 2>/dev/null || \
+    sed -i 's|http://.*.debian.org|https://deb.debian.org|g' /etc/apt/sources.list 2>/dev/null || true
 
 # Install runtime dependencies only
 RUN apt-get update && apt-get install -y \
