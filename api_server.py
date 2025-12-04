@@ -23,11 +23,27 @@ from wuchat_rag.api import (
 
 # Configure logging - respect config settings
 from wuchat_rag.config import settings
+
+# Get log level from settings
+log_level = getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO)
+
+# Configure root logger (force=True to override any existing config)
 logging.basicConfig(
-    level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO),
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+    level=log_level,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    force=True  # Override any existing configuration
 )
+
+# Set log level for all existing loggers
+logging.root.setLevel(log_level)
+for logger_name in logging.root.manager.loggerDict:
+    logging.getLogger(logger_name).setLevel(log_level)
+
 logger = logging.getLogger(__name__)
+logger.setLevel(log_level)
+
+# Log the configured log level for verification
+logger.info(f"Logging configured with level: {settings.LOG_LEVEL} ({log_level})")
 
 
 class LoggingMiddleware(BaseHTTPMiddleware):
@@ -130,6 +146,23 @@ async def root():
 async def health():
     """Health check endpoint."""
     return {"status": "healthy"}
+
+
+@app.get("/api/debug/log-level")
+async def debug_log_level():
+    """Debug endpoint to check current log level configuration."""
+    logger.debug("This is a DEBUG level message")
+    logger.info("This is an INFO level message")
+    logger.warning("This is a WARNING level message")
+    logger.error("This is an ERROR level message")
+    
+    return {
+        "configured_log_level": settings.LOG_LEVEL,
+        "python_log_level": logging.getLevelName(logging.root.level),
+        "root_logger_level": logging.getLevelName(logging.root.level),
+        "api_server_logger_level": logging.getLevelName(logger.level),
+        "message": "Check server logs to see which log levels are visible"
+    }
 
 
 @app.post("/api/ask")
@@ -278,6 +311,18 @@ async def rebuild_endpoint(force: bool = Query(False, description="Force rebuild
 
 if __name__ == "__main__":
     import uvicorn
+    
+    # Log startup information
+    print(f"\n{'='*60}")
+    print(f"Starting WuChat RAG API Server")
+    print(f"{'='*60}")
+    print(f"Log Level: {settings.LOG_LEVEL} (Python: {logging.getLevelName(log_level)})")
+    print(f"LLM Provider: {settings.LLM_PROVIDER}")
+    if settings.LLM_PROVIDER.lower() == "vllm":
+        print(f"vLLM Base URL: {settings.LOCAL_LLM_BASE_URL}")
+        print(f"vLLM Model: {settings.LOCAL_LLM_MODEL}")
+    print(f"{'='*60}\n")
+    
     uvicorn.run(
         "api_server:app",
         host="0.0.0.0",
