@@ -25,13 +25,75 @@ def _get_device() -> str:
         "cuda" if GPU available, "cpu" otherwise
     """
     if settings.RERANKER_DEVICE == "auto":
-        if torch.cuda.is_available():
-            logger.info("GPU detected - using CUDA for reranker")
-            return "cuda"
+        # Enhanced GPU detection with diagnostics
+        logger.debug("Auto-detecting device for reranker model...")
+        
+        # Check if CUDA is available
+        cuda_available = torch.cuda.is_available()
+        logger.debug(f"torch.cuda.is_available(): {cuda_available}")
+        
+        if cuda_available:
+            try:
+                # Get GPU information
+                gpu_count = torch.cuda.device_count()
+                current_device = torch.cuda.current_device() if gpu_count > 0 else None
+                gpu_name = torch.cuda.get_device_name(current_device) if current_device is not None else "Unknown"
+                
+                logger.info(f"✓ GPU detected - using CUDA for reranker")
+                logger.info(f"  GPU Count: {gpu_count}")
+                logger.info(f"  Current Device: {current_device}")
+                logger.info(f"  GPU Name: {gpu_name}")
+                if current_device is not None:
+                    logger.info(f"  GPU Memory: {torch.cuda.get_device_properties(current_device).total_memory / 1024**3:.2f} GB")
+                return "cuda"
+            except Exception as e:
+                logger.warning(f"Error getting GPU info: {e}, falling back to CPU")
+                return "cpu"
         else:
+            # Provide diagnostic information
             logger.info("No GPU detected - using CPU for reranker")
+            logger.debug("GPU detection diagnostics:")
+            logger.debug(f"  torch.cuda.is_available(): {cuda_available}")
+            try:
+                import os
+                cuda_visible = os.environ.get("CUDA_VISIBLE_DEVICES", "Not set")
+                logger.debug(f"  CUDA_VISIBLE_DEVICES: {cuda_visible}")
+            except Exception:
+                pass
+            
+            # Check if we're in Docker without GPU access
+            try:
+                import os
+                if os.path.exists("/.dockerenv"):
+                    logger.warning(
+                        "Running in Docker container. To enable GPU support:\n"
+                        "  1. Install nvidia-docker2 on the host\n"
+                        "  2. Use 'docker run --gpus all' or add 'deploy.reservations.devices' to docker-compose.yml\n"
+                        "  3. Ensure NVIDIA drivers are installed on the host"
+                    )
+            except Exception:
+                pass
+            
             return "cpu"
-    return settings.RERANKER_DEVICE
+    
+    # Manual device setting
+    device = settings.RERANKER_DEVICE
+    if device == "cuda":
+        if not torch.cuda.is_available():
+            logger.warning(
+                f"RERANKER_DEVICE is set to 'cuda' but CUDA is not available. "
+                f"Falling back to CPU. Check GPU setup and Docker configuration."
+            )
+            return "cpu"
+        else:
+            logger.info(f"Using CUDA for reranker (manually configured)")
+            try:
+                gpu_name = torch.cuda.get_device_name(0)
+                logger.info(f"  GPU: {gpu_name}")
+            except Exception:
+                pass
+    
+    return device
 
 
 def _load_reranker_model():

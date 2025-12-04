@@ -7,6 +7,7 @@ Run with: uvicorn api_server:app --host 0.0.0.0 --port 8501 --reload
 
 import logging
 import json
+import os
 from typing import Optional
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -47,6 +48,11 @@ logger.setLevel(log_level)
 logger.info(f"Logging configured with level: {settings.LOG_LEVEL} ({log_level})")
 logger.debug("DEBUG logging is ENABLED - you should see this message if DEBUG is working")
 print(f"[STARTUP] Log level set to: {settings.LOG_LEVEL} (Python level: {logging.getLevelName(log_level)})")
+print(f"[STARTUP] Environment variable WUCHAT_LOG_LEVEL: {os.getenv('WUCHAT_LOG_LEVEL', 'NOT SET')}")
+print(f"[STARTUP] Settings.LOG_LEVEL: {settings.LOG_LEVEL}")
+print(f"[STARTUP] Actual Python log level: {logging.getLevelName(log_level)}")
+print(f"[STARTUP] Root logger level: {logging.getLevelName(logging.root.level)}")
+print(f"[STARTUP] API server logger level: {logging.getLevelName(logger.level)}")
 
 
 class LoggingMiddleware(BaseHTTPMiddleware):
@@ -159,6 +165,21 @@ async def health():
 @app.get("/api/status")
 async def api_status():
     """API status endpoint with detailed information."""
+    # Check GPU availability
+    gpu_info = {}
+    try:
+        import torch
+        gpu_info["cuda_available"] = torch.cuda.is_available()
+        if torch.cuda.is_available():
+            gpu_info["gpu_count"] = torch.cuda.device_count()
+            gpu_info["current_device"] = torch.cuda.current_device()
+            gpu_info["gpu_name"] = torch.cuda.get_device_name(0)
+            gpu_info["gpu_memory_gb"] = round(torch.cuda.get_device_properties(0).total_memory / 1024**3, 2)
+        else:
+            gpu_info["message"] = "No GPU detected. Check GPU_SETUP.md for configuration."
+    except Exception as e:
+        gpu_info["error"] = str(e)
+    
     return {
         "status": "ready",
         "service": "WuChat RAG API",
@@ -167,24 +188,39 @@ async def api_status():
             "keep_alive": "75 seconds",
             "max_request_time": "90 seconds",
             "note": "Requests may take 15-30 seconds to process"
-        }
+        },
+        "gpu": gpu_info
     }
 
 
 @app.get("/api/debug/log-level")
 async def debug_log_level():
     """Debug endpoint to check current log level configuration."""
-    logger.debug("This is a DEBUG level message")
-    logger.info("This is an INFO level message")
-    logger.warning("This is a WARNING level message")
-    logger.error("This is an ERROR level message")
+    # Force log messages at different levels
+    logger.debug("=" * 60)
+    logger.debug("DEBUG: This is a DEBUG level message - you should see this if DEBUG is enabled")
+    logger.info("INFO: This is an INFO level message - you should always see this")
+    logger.warning("WARNING: This is a WARNING level message - you should always see this")
+    logger.error("ERROR: This is an ERROR level message - you should always see this")
+    logger.debug("=" * 60)
+    
+    # Get all logger levels
+    all_loggers = {}
+    for name in logging.root.manager.loggerDict:
+        log = logging.getLogger(name)
+        all_loggers[name] = logging.getLevelName(log.level)
     
     return {
+        "environment_variable": os.getenv("WUCHAT_LOG_LEVEL", "NOT SET"),
         "configured_log_level": settings.LOG_LEVEL,
         "python_log_level": logging.getLevelName(logging.root.level),
         "root_logger_level": logging.getLevelName(logging.root.level),
         "api_server_logger_level": logging.getLevelName(logger.level),
-        "message": "Check server logs to see which log levels are visible"
+        "actual_log_level_value": logging.root.level,
+        "debug_level_value": logging.DEBUG,
+        "is_debug_enabled": logging.root.level <= logging.DEBUG,
+        "message": "Check server logs (docker compose logs -f wuchat-rag) to see which log levels are visible",
+        "all_loggers": dict(list(all_loggers.items())[:10])  # First 10 loggers
     }
 
 
@@ -340,12 +376,19 @@ if __name__ == "__main__":
     if uvicorn_log_level == "debug":
         uvicorn_log_level = "info"  # uvicorn uses "info" for its access logs even in debug mode
     
+    # Also configure uvicorn's logger to respect our log level
+    uvicorn_logger = logging.getLogger("uvicorn")
+    uvicorn_logger.setLevel(log_level)
+    uvicorn_access_logger = logging.getLogger("uvicorn.access")
+    uvicorn_access_logger.setLevel(log_level)
+    
     # Log startup information
     print(f"\n{'='*60}")
     print(f"Starting WuChat RAG API Server")
     print(f"{'='*60}")
     print(f"Log Level: {settings.LOG_LEVEL} (Python: {logging.getLevelName(log_level)})")
     print(f"Uvicorn Log Level: {uvicorn_log_level}")
+    print(f"Environment WUCHAT_LOG_LEVEL: {os.getenv('WUCHAT_LOG_LEVEL', 'NOT SET')}")
     print(f"LLM Provider: {settings.LLM_PROVIDER}")
     if settings.LLM_PROVIDER.lower() == "vllm":
         print(f"vLLM Base URL: {settings.LOCAL_LLM_BASE_URL}")
