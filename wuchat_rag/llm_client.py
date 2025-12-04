@@ -10,10 +10,14 @@ import time
 
 try:
     import requests
+    from requests.adapters import HTTPAdapter
+    from urllib3.util.retry import Retry
     REQUESTS_AVAILABLE = True
 except ImportError:
     REQUESTS_AVAILABLE = False
     requests = None  # type: ignore
+    HTTPAdapter = None  # type: ignore
+    Retry = None  # type: ignore
 
 from .config import settings
 from .security import sanitize_for_logging
@@ -90,6 +94,22 @@ class LLMClient:
         
         self.timeout = timeout
         
+        # Create a session with retry logic for better reliability
+        self.session = requests.Session()
+        
+        # Configure retry strategy
+        retry_strategy = Retry(
+            total=3,  # Total number of retries
+            backoff_factor=1,  # Wait 1, 2, 4 seconds between retries
+            status_forcelist=[429, 500, 502, 503, 504],  # Retry on these status codes
+            allowed_methods=["POST"],  # Only retry POST requests
+            raise_on_status=False  # Don't raise on status, let us handle it
+        )
+        
+        adapter = HTTPAdapter(max_retries=retry_strategy)
+        self.session.mount("http://", adapter)
+        self.session.mount("https://", adapter)
+        
         logger.info(
             f"Initialized LLM client with provider={self.provider}, model={self.model}, base_url={self.base_url}"
         )
@@ -162,7 +182,8 @@ class LLMClient:
             logger.debug(f"Request headers: {dict(self.headers)}")
             logger.debug(f"Request payload keys: {list(payload.keys())}")
             
-            response = requests.post(
+            # Use session for connection pooling and retries
+            response = self.session.post(
                 endpoint,
                 json=payload,
                 headers=self.headers,
@@ -200,7 +221,21 @@ class LLMClient:
             logger.error(f"Failed to connect to: {endpoint}")
             logger.error(f"Base URL: {self.base_url}")
             logger.error(f"Provider: {self.provider}")
-            raise ValueError(f"Failed to connect to LLM server at {self.base_url}. Please check if the server is running and accessible.")
+            
+            # Check if it's a connection refused error (server not running)
+            error_str = str(e).lower()
+            if "connection refused" in error_str or "errno 111" in error_str:
+                logger.error("Connection refused - vLLM server may not be running or not accessible")
+                raise ValueError(
+                    f"Connection refused to LLM server at {self.base_url}. "
+                    "Please check if the vLLM server is running and accessible. "
+                    "You can test with: curl {}/v1/models".format(self.base_url)
+                )
+            else:
+                raise ValueError(
+                    f"Failed to connect to LLM server at {self.base_url}. "
+                    "Please check if the server is running and accessible."
+                )
         
         except requests.exceptions.RequestException as e:
             logger.error(f"LLM API request failed: {e}")
