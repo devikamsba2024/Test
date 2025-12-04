@@ -86,12 +86,17 @@ class LoggingMiddleware(BaseHTTPMiddleware):
     """Middleware to log all HTTP requests and responses, and add keep-alive headers."""
     
     async def dispatch(self, request: Request, call_next):
+        # Ensure DEBUG logging is still enabled
+        ensure_debug_logging()
+        
         start_time = time.time()
         
         # Log request (without consuming body)
         logger.info(f"Request: {request.method} {request.url.path}")
-        logger.debug(f"Request headers: {dict(request.headers)}")
-        logger.debug(f"Query params: {dict(request.query_params)}")
+        logger.debug(f"[MIDDLEWARE] Request: {request.method} {request.url.path}")
+        logger.debug(f"[MIDDLEWARE] Request headers: {dict(request.headers)}")
+        logger.debug(f"[MIDDLEWARE] Query params: {dict(request.query_params)}")
+        logger.debug(f"[MIDDLEWARE] Current log level: {logging.getLevelName(logger.level)}")
         
         # Process request
         try:
@@ -116,6 +121,22 @@ app = FastAPI(
     description="REST API for WuChat RAG question-answering system",
     version="1.0.0"
 )
+
+@app.on_event("startup")
+async def startup_event():
+    """Ensure logging is configured correctly on startup."""
+    # Re-apply log level configuration after uvicorn starts
+    ensure_debug_logging()
+    
+    # Force a DEBUG message to verify it works
+    logger.debug("=" * 60)
+    logger.debug("STARTUP: DEBUG logging verification - if you see this, DEBUG is working!")
+    logger.debug("=" * 60)
+    
+    # Log current configuration
+    logger.info(f"Startup: Log level is {logging.getLevelName(logging.root.level)} (value: {logging.root.level})")
+    logger.debug(f"Startup: Environment WUCHAT_LOG_LEVEL={os.getenv('WUCHAT_LOG_LEVEL', 'NOT SET')}")
+    logger.debug(f"Startup: Effective log level={effective_log_level}")
 
 # Add logging middleware
 app.add_middleware(LoggingMiddleware)
@@ -237,15 +258,25 @@ async def debug_log_level():
         log = logging.getLogger(name)
         all_loggers[name] = logging.getLevelName(log.level)
     
+    # Check what the environment variable actually is
+    env_var = os.getenv("WUCHAT_LOG_LEVEL", "NOT SET")
+    
     return {
-        "environment_variable": os.getenv("WUCHAT_LOG_LEVEL", "NOT SET"),
-        "configured_log_level": settings.LOG_LEVEL,
+        "environment_variable": env_var,
+        "environment_variable_upper": env_var.upper() if env_var != "NOT SET" else "NOT SET",
+        "effective_log_level_used": effective_log_level if 'effective_log_level' in globals() else "NOT AVAILABLE",
+        "settings_log_level": settings.LOG_LEVEL,
         "python_log_level": logging.getLevelName(logging.root.level),
         "root_logger_level": logging.getLevelName(logging.root.level),
         "api_server_logger_level": logging.getLevelName(logger.level),
         "actual_log_level_value": logging.root.level,
         "debug_level_value": logging.DEBUG,
         "is_debug_enabled": logging.root.level <= logging.DEBUG,
+        "comparison": {
+            "root_level_is_debug": logging.root.level == logging.DEBUG,
+            "root_level_is_info": logging.root.level == logging.INFO,
+            "root_level_less_than_or_equal_debug": logging.root.level <= logging.DEBUG
+        },
         "message": "Check server logs (docker compose logs -f wuchat-rag) to see which log levels are visible",
         "all_loggers": dict(list(all_loggers.items())[:10])  # First 10 loggers
     }
