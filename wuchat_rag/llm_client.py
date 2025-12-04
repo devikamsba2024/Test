@@ -91,8 +91,9 @@ class LLMClient:
         self.timeout = timeout
         
         logger.info(
-            f"Initialized LLM client with provider={self.provider}, model={self.model}"
+            f"Initialized LLM client with provider={self.provider}, model={self.model}, base_url={self.base_url}"
         )
+        logger.debug(f"LLM client headers: {dict(self.headers)}")
     
     def generate(
         self,
@@ -157,6 +158,10 @@ class LLMClient:
         try:
             # Make API request
             endpoint = f"{self.base_url}/chat/completions"
+            logger.debug(f"Making request to endpoint: {endpoint}")
+            logger.debug(f"Request headers: {dict(self.headers)}")
+            logger.debug(f"Request payload keys: {list(payload.keys())}")
+            
             response = requests.post(
                 endpoint,
                 json=payload,
@@ -190,8 +195,16 @@ class LLMClient:
             logger.error(f"LLM request timed out after {self.timeout}s")
             raise TimeoutError(f"LLM request timed out after {self.timeout} seconds")
         
+        except requests.exceptions.ConnectionError as e:
+            logger.error(f"LLM API connection failed: {e}")
+            logger.error(f"Failed to connect to: {endpoint}")
+            logger.error(f"Base URL: {self.base_url}")
+            logger.error(f"Provider: {self.provider}")
+            raise ValueError(f"Failed to connect to LLM server at {self.base_url}. Please check if the server is running and accessible.")
+        
         except requests.exceptions.RequestException as e:
             logger.error(f"LLM API request failed: {e}")
+            logger.error(f"Request endpoint: {endpoint}")
             # Security: Don't leak API errors with sensitive info to caller
             raise ValueError("Failed to generate response from LLM. Please try again.")
         

@@ -6,6 +6,10 @@ services:
     container_name: wuchat-rag
     ports:
       - "8501:8501"
+    # Add host.docker.internal for accessing host services (vLLM)
+    # On Linux, this allows container to access services on host machine
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     # GPU support - enabled for NVIDIA GPU
     # See GPU_SETUP.md for detailed instructions
     deploy:
