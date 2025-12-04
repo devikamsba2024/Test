@@ -98,12 +98,15 @@ class LLMClient:
         self.session = requests.Session()
         
         # Configure retry strategy
+        # Note: urllib3 retries don't cover connection errors, so we'll handle those manually
         retry_strategy = Retry(
             total=3,  # Total number of retries
             backoff_factor=1,  # Wait 1, 2, 4 seconds between retries
             status_forcelist=[429, 500, 502, 503, 504],  # Retry on these status codes
             allowed_methods=["POST"],  # Only retry POST requests
-            raise_on_status=False  # Don't raise on status, let us handle it
+            raise_on_status=False,  # Don't raise on status, let us handle it
+            connect=3,  # Retry on connection errors (but this may not work for all cases)
+            read=3  # Retry on read errors
         )
         
         adapter = HTTPAdapter(max_retries=retry_strategy)
@@ -176,19 +179,56 @@ class LLMClient:
         start_time = time.time()
         
         try:
-            # Make API request
+            # Manual retry loop for connection errors (urllib3 retries don't always catch these)
+            max_retries = 3
+            retry_delay = 1  # Start with 1 second delay
             endpoint = f"{self.base_url}/chat/completions"
-            logger.debug(f"Making request to endpoint: {endpoint}")
-            logger.debug(f"Request headers: {dict(self.headers)}")
-            logger.debug(f"Request payload keys: {list(payload.keys())}")
+            response = None
+            last_exception = None
             
-            # Use session for connection pooling and retries
-            response = self.session.post(
-                endpoint,
-                json=payload,
-                headers=self.headers,
-                timeout=self.timeout
-            )
+            for attempt in range(max_retries):
+                try:
+                    if attempt > 0:
+                        logger.debug(f"Retry attempt {attempt + 1}/{max_retries} for endpoint: {endpoint}")
+                    else:
+                        logger.debug(f"Making request to endpoint: {endpoint}")
+                        logger.debug(f"Request headers: {dict(self.headers)}")
+                        logger.debug(f"Request payload keys: {list(payload.keys())}")
+                    
+                    # Use session for connection pooling and retries
+                    response = self.session.post(
+                        endpoint,
+                        json=payload,
+                        headers=self.headers,
+                        timeout=self.timeout
+                    )
+                    
+                    # If we got a response, break out of retry loop
+                    break
+                    
+                except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
+                    last_exception = e
+                    # Close the connection to force a fresh connection on retry
+                    if hasattr(self.session, 'close'):
+                        try:
+                            self.session.close()
+                        except Exception:
+                            pass
+                    
+                    if attempt < max_retries - 1:
+                        logger.warning(
+                            f"Connection attempt {attempt + 1} failed: {e}. "
+                            f"Retrying in {retry_delay} seconds..."
+                        )
+                        time.sleep(retry_delay)
+                        retry_delay *= 2  # Exponential backoff: 1s, 2s, 4s
+                    else:
+                        # Last attempt failed, will be handled below
+                        pass
+            
+            # If all retries failed, raise the last exception
+            if response is None and last_exception is not None:
+                raise last_exception
             
             elapsed = time.time() - start_time
             
@@ -199,14 +239,14 @@ class LLMClient:
             data = response.json()
             
             if "choices" not in data or not data["choices"]:
-                logger.error(f"Invalid response format from OpenRouter: {sanitize_for_logging(str(data))}")
+                logger.error(f"Invalid response format from LLM API: {sanitize_for_logging(str(data))}")
                 raise ValueError("Invalid response from LLM API")
             
             result_text = data["choices"][0]["message"]["content"]
             
             # Log response (safe)
             logger.info(
-                f"OpenRouter API call completed in {elapsed:.2f}s, "
+                f"LLM API call completed in {elapsed:.2f}s, "
                 f"response_length={len(result_text)}"
             )
             
@@ -217,6 +257,7 @@ class LLMClient:
             raise TimeoutError(f"LLM request timed out after {self.timeout} seconds")
         
         except requests.exceptions.ConnectionError as e:
+            endpoint = f"{self.base_url}/chat/completions"
             logger.error(f"LLM API connection failed: {e}")
             logger.error(f"Failed to connect to: {endpoint}")
             logger.error(f"Base URL: {self.base_url}")
