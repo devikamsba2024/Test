@@ -65,8 +65,9 @@ EXPOSE 8501
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
     CMD curl -f http://localhost:8501/health || exit 1
 
-# Run FastAPI server
-CMD ["uvicorn", "api_server:app", "--host", "0.0.0.0", "--port", "8501"]
+# Run FastAPI server with increased timeouts for long-running RAG requests
+# Log level will be set from WUCHAT_LOG_LEVEL environment variable (converted to lowercase for uvicorn)
+CMD ["sh", "-c", "uvicorn api_server:app --host 0.0.0.0 --port 8501 --timeout-keep-alive 75 --timeout-graceful-shutdown 30 --log-level $(echo ${WUCHAT_LOG_LEVEL:-info} | tr '[:upper:]' '[:lower:]')"]
 
 
 

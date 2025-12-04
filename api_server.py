@@ -6,6 +6,7 @@ Run with: uvicorn api_server:app --host 0.0.0.0 --port 8501 --reload
 """
 
 import logging
+import json
 from typing import Optional
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -44,10 +45,12 @@ logger.setLevel(log_level)
 
 # Log the configured log level for verification
 logger.info(f"Logging configured with level: {settings.LOG_LEVEL} ({log_level})")
+logger.debug("DEBUG logging is ENABLED - you should see this message if DEBUG is working")
+print(f"[STARTUP] Log level set to: {settings.LOG_LEVEL} (Python level: {logging.getLevelName(log_level)})")
 
 
 class LoggingMiddleware(BaseHTTPMiddleware):
-    """Middleware to log all HTTP requests and responses."""
+    """Middleware to log all HTTP requests and responses, and add keep-alive headers."""
     
     async def dispatch(self, request: Request, call_next):
         start_time = time.time()
@@ -62,6 +65,11 @@ class LoggingMiddleware(BaseHTTPMiddleware):
             response = await call_next(request)
             process_time = time.time() - start_time
             logger.info(f"Response: {response.status_code} - {process_time:.3f}s")
+            
+            # Add keep-alive headers to prevent connection timeouts
+            response.headers["Connection"] = "keep-alive"
+            response.headers["Keep-Alive"] = "timeout=75"
+            
             return response
         except Exception as e:
             process_time = time.time() - start_time
@@ -148,6 +156,21 @@ async def health():
     return {"status": "healthy"}
 
 
+@app.get("/api/status")
+async def api_status():
+    """API status endpoint with detailed information."""
+    return {
+        "status": "ready",
+        "service": "WuChat RAG API",
+        "version": "1.0.0",
+        "timeout_info": {
+            "keep_alive": "75 seconds",
+            "max_request_time": "90 seconds",
+            "note": "Requests may take 15-30 seconds to process"
+        }
+    }
+
+
 @app.get("/api/debug/log-level")
 async def debug_log_level():
     """Debug endpoint to check current log level configuration."""
@@ -194,7 +217,7 @@ async def ask_endpoint(request: AskRequest):
         
         logger.debug(f"Processing query: '{query[:200]}...'")
         
-        # Get answer from RAG pipeline
+        # Get answer from RAG pipeline (this may take 10-20 seconds)
         result = answer_question(query)
         
         logger.info(f"Successfully processed query, retrieved {result['num_chunks_retrieved']} chunks")
@@ -312,11 +335,17 @@ async def rebuild_endpoint(force: bool = Query(False, description="Force rebuild
 if __name__ == "__main__":
     import uvicorn
     
+    # Configure uvicorn logging to respect our log level
+    uvicorn_log_level = settings.LOG_LEVEL.lower()
+    if uvicorn_log_level == "debug":
+        uvicorn_log_level = "info"  # uvicorn uses "info" for its access logs even in debug mode
+    
     # Log startup information
     print(f"\n{'='*60}")
     print(f"Starting WuChat RAG API Server")
     print(f"{'='*60}")
     print(f"Log Level: {settings.LOG_LEVEL} (Python: {logging.getLevelName(log_level)})")
+    print(f"Uvicorn Log Level: {uvicorn_log_level}")
     print(f"LLM Provider: {settings.LLM_PROVIDER}")
     if settings.LLM_PROVIDER.lower() == "vllm":
         print(f"vLLM Base URL: {settings.LOCAL_LLM_BASE_URL}")
@@ -327,6 +356,11 @@ if __name__ == "__main__":
         "api_server:app",
         host="0.0.0.0",
         port=8501,
-        reload=True  # Auto-reload on code changes (development)
+        reload=True,  # Auto-reload on code changes (development)
+        log_level=uvicorn_log_level,  # Set uvicorn's log level
+        timeout_keep_alive=75,  # Keep connections alive for 75 seconds
+        timeout_graceful_shutdown=30,  # Graceful shutdown timeout
+        limit_concurrency=100,  # Max concurrent connections
+        backlog=2048  # Connection backlog
     )
 

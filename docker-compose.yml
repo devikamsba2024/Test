@@ -7,11 +7,19 @@ services:
     ports:
       - "8501:8501"
     environment:
-      # OpenRouter API Key (required) - set in .env file
+      # LLM Provider (openrouter or vllm)
+      - WUCHAT_LLM_PROVIDER=${WUCHAT_LLM_PROVIDER:-openrouter}
+      
+      # OpenRouter API Key (required if using openrouter)
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
+      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-openai/gpt-4o-mini}
+      
+      # vLLM Configuration (required if using vllm)
+      - LOCAL_LLM_BASE_URL=${LOCAL_LLM_BASE_URL:-http://localhost:8000/v1}
+      - LOCAL_LLM_MODEL=${LOCAL_LLM_MODEL:-local-llm}
+      - LOCAL_LLM_API_KEY=${LOCAL_LLM_API_KEY:-}
       
       # Optional: Override defaults
-      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-openai/gpt-4o-mini}
       - WUCHAT_DOCS_ROOT=${WUCHAT_DOCS_ROOT:-/app/data}
       - WUCHAT_EMBEDDING_MODEL=${WUCHAT_EMBEDDING_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
       - WUCHAT_EMBEDDING_DEVICE=${WUCHAT_EMBEDDING_DEVICE:-cpu}
@@ -24,6 +32,12 @@ services:
       - WUCHAT_LLM_TIMEOUT=${WUCHAT_LLM_TIMEOUT:-30}
       - WUCHAT_CHROMA_PERSIST_DIR=${WUCHAT_CHROMA_PERSIST_DIR:-/app/chroma_db}
       - WUCHAT_LOG_LEVEL=${WUCHAT_LOG_LEVEL:-INFO}
+      
+      # Reranker configuration
+      - WUCHAT_RERANKER_MODEL=${WUCHAT_RERANKER_MODEL:-BAAI/bge-reranker-v2-m3}
+      - WUCHAT_RERANKER_DEVICE=${WUCHAT_RERANKER_DEVICE:-auto}
+      - WUCHAT_USE_RERANKER_MODEL=${WUCHAT_USE_RERANKER_MODEL:-true}
+      - WUCHAT_RERANKER_TOP_K=${WUCHAT_RERANKER_TOP_K:-50}
     
     volumes:
       # Mount documents folder (set DOCS_HOST_PATH in .env to your host documents folder)
