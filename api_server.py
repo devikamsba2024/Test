@@ -241,47 +241,6 @@ async def api_status():
     }
 
 
-@app.get("/api/debug/log-level")
-async def debug_log_level():
-    """Debug endpoint to check current log level configuration."""
-    # Force log messages at different levels
-    logger.debug("=" * 60)
-    logger.debug("DEBUG: This is a DEBUG level message - you should see this if DEBUG is enabled")
-    logger.info("INFO: This is an INFO level message - you should always see this")
-    logger.warning("WARNING: This is a WARNING level message - you should always see this")
-    logger.error("ERROR: This is an ERROR level message - you should always see this")
-    logger.debug("=" * 60)
-    
-    # Get all logger levels
-    all_loggers = {}
-    for name in logging.root.manager.loggerDict:
-        log = logging.getLogger(name)
-        all_loggers[name] = logging.getLevelName(log.level)
-    
-    # Check what the environment variable actually is
-    env_var = os.getenv("WUCHAT_LOG_LEVEL", "NOT SET")
-    
-    return {
-        "environment_variable": env_var,
-        "environment_variable_upper": env_var.upper() if env_var != "NOT SET" else "NOT SET",
-        "effective_log_level_used": effective_log_level if 'effective_log_level' in globals() else "NOT AVAILABLE",
-        "settings_log_level": settings.LOG_LEVEL,
-        "python_log_level": logging.getLevelName(logging.root.level),
-        "root_logger_level": logging.getLevelName(logging.root.level),
-        "api_server_logger_level": logging.getLevelName(logger.level),
-        "actual_log_level_value": logging.root.level,
-        "debug_level_value": logging.DEBUG,
-        "is_debug_enabled": logging.root.level <= logging.DEBUG,
-        "comparison": {
-            "root_level_is_debug": logging.root.level == logging.DEBUG,
-            "root_level_is_info": logging.root.level == logging.INFO,
-            "root_level_less_than_or_equal_debug": logging.root.level <= logging.DEBUG
-        },
-        "message": "Check server logs (docker compose logs -f wuchat-rag) to see which log levels are visible",
-        "all_loggers": dict(list(all_loggers.items())[:10])  # First 10 loggers
-    }
-
-
 @app.post("/api/ask")
 async def ask_endpoint(request: AskRequest):
     """Answer a question using the RAG pipeline (frontend-compatible endpoint).
