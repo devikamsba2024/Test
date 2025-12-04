@@ -174,10 +174,29 @@ class Settings:
         Raises:
             ValueError: If required settings are missing
         """
-        if self.LLM_PROVIDER.lower() == "openrouter" and not self.OPENROUTER_API_KEY:
+        provider = self.LLM_PROVIDER.lower()
+        
+        if provider == "openrouter":
+            if not self.OPENROUTER_API_KEY:
+                raise ValueError(
+                    "OPENROUTER_API_KEY environment variable is required when using the "
+                    "OpenRouter provider. Please set it in your .env file or environment."
+                )
+        elif provider == "vllm":
+            if not self.LOCAL_LLM_BASE_URL:
+                raise ValueError(
+                    "LOCAL_LLM_BASE_URL environment variable is required when using the "
+                    "vLLM provider. Please set it in your .env file or environment."
+                )
+            if not self.LOCAL_LLM_MODEL:
+                raise ValueError(
+                    "LOCAL_LLM_MODEL environment variable is required when using the "
+                    "vLLM provider. Please set it in your .env file or environment."
+                )
+        else:
             raise ValueError(
-                "OPENROUTER_API_KEY environment variable is required when using the "
-                "OpenRouter provider. Please set it in your .env file or environment."
+                f"Unsupported LLM_PROVIDER '{self.LLM_PROVIDER}'. "
+                "Supported providers: openrouter, vllm"
             )
 
 
