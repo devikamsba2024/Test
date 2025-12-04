@@ -24,10 +24,17 @@ from wuchat_rag.api import (
 )
 
 # Configure logging - respect config settings
+# Read environment variable directly first to ensure we get it
+env_log_level = os.getenv("WUCHAT_LOG_LEVEL", "INFO").upper()
+
 from wuchat_rag.config import settings
 
-# Get log level from settings
-log_level = getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO)
+# Use environment variable if set, otherwise use settings
+# This ensures we get DEBUG if it's set in the environment
+effective_log_level = env_log_level if env_log_level in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL") else settings.LOG_LEVEL.upper()
+
+# Get log level from effective value
+log_level = getattr(logging, effective_log_level, logging.INFO)
 
 # Configure root logger (force=True to override any existing config)
 logging.basicConfig(
@@ -44,15 +51,35 @@ for logger_name in logging.root.manager.loggerDict:
 logger = logging.getLogger(__name__)
 logger.setLevel(log_level)
 
+# Also set level for common third-party loggers that might interfere
+for logger_name in ["uvicorn", "uvicorn.access", "uvicorn.error", "fastapi", "httpcore", "httpx"]:
+    logging.getLogger(logger_name).setLevel(log_level)
+
+# Function to ensure log level is set (call this if logging gets reset)
+def ensure_debug_logging():
+    """Ensure DEBUG logging is enabled - call this if logs aren't showing DEBUG."""
+    current_level = logging.root.level
+    if current_level > logging.DEBUG:
+        logging.root.setLevel(log_level)
+        logger.setLevel(log_level)
+        for logger_name in logging.root.manager.loggerDict:
+            logging.getLogger(logger_name).setLevel(log_level)
+        logger.warning(f"Log level was reset to {logging.getLevelName(current_level)}, re-applied {effective_log_level}")
+
 # Log the configured log level for verification
-logger.info(f"Logging configured with level: {settings.LOG_LEVEL} ({log_level})")
+logger.info(f"Logging configured with level: {effective_log_level} (Python: {logging.getLevelName(log_level)})")
+logger.debug("=" * 60)
 logger.debug("DEBUG logging is ENABLED - you should see this message if DEBUG is working")
-print(f"[STARTUP] Log level set to: {settings.LOG_LEVEL} (Python level: {logging.getLevelName(log_level)})")
-print(f"[STARTUP] Environment variable WUCHAT_LOG_LEVEL: {os.getenv('WUCHAT_LOG_LEVEL', 'NOT SET')}")
-print(f"[STARTUP] Settings.LOG_LEVEL: {settings.LOG_LEVEL}")
-print(f"[STARTUP] Actual Python log level: {logging.getLevelName(log_level)}")
-print(f"[STARTUP] Root logger level: {logging.getLevelName(logging.root.level)}")
-print(f"[STARTUP] API server logger level: {logging.getLevelName(logger.level)}")
+logger.debug("=" * 60)
+print(f"[STARTUP] ============================================================")
+print(f"[STARTUP] Log level configuration:")
+print(f"[STARTUP]   Environment variable WUCHAT_LOG_LEVEL: {os.getenv('WUCHAT_LOG_LEVEL', 'NOT SET')}")
+print(f"[STARTUP]   Settings.LOG_LEVEL: {settings.LOG_LEVEL}")
+print(f"[STARTUP]   Effective log level: {effective_log_level}")
+print(f"[STARTUP]   Python log level: {logging.getLevelName(log_level)} (value: {log_level})")
+print(f"[STARTUP]   Root logger level: {logging.getLevelName(logging.root.level)}")
+print(f"[STARTUP]   API server logger level: {logging.getLevelName(logger.level)}")
+print(f"[STARTUP] ============================================================")
 
 
 class LoggingMiddleware(BaseHTTPMiddleware):
@@ -239,9 +266,13 @@ async def ask_endpoint(request: AskRequest):
     Raises:
         HTTPException: If query is invalid or processing fails
     """
+    # Ensure DEBUG logging is still enabled (in case something reset it)
+    ensure_debug_logging()
+    
     # Log incoming request for debugging
     logger.info(f"Received /api/ask request: query='{request.q[:100] if request.q else None}', "
                 f"user_id={request.user_id}, session_id={request.session_id}")
+    logger.debug(f"Full request details: q='{request.q}', user_id={request.user_id}, session_id={request.session_id}")
     
     try:
         # Extract query from 'q' field
