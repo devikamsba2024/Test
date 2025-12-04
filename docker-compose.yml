@@ -6,22 +6,15 @@ services:
     container_name: wuchat-rag
     ports:
       - "8501:8501"
-    # GPU support - uncomment ONE of the options below if you have NVIDIA GPU
+    # GPU support - enabled for NVIDIA GPU
     # See GPU_SETUP.md for detailed instructions
-    #
-    # Option 1: Using deploy section (Docker Compose v3+, recommended)
-    # deploy:
-    #   resources:
-    #     reservations:
-    #       devices:
-    #         - driver: nvidia
-    #           count: all
-    #           capabilities: [gpu]
-    #
-    # Option 2: Using runtime (older Docker versions or if Option 1 doesn't work)
-    # runtime: nvidia
-    # environment:
-    #   - NVIDIA_VISIBLE_DEVICES=all
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     environment:
       # LLM Provider (openrouter or vllm)
       - WUCHAT_LLM_PROVIDER=${WUCHAT_LLM_PROVIDER:-openrouter}
