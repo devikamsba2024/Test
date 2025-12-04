@@ -237,12 +237,29 @@ class LLMClient:
             
             # Parse response
             data = response.json()
+            logger.debug(f"Response data keys: {list(data.keys())}")
             
             if "choices" not in data or not data["choices"]:
                 logger.error(f"Invalid response format from LLM API: {sanitize_for_logging(str(data))}")
                 raise ValueError("Invalid response from LLM API")
             
-            result_text = data["choices"][0]["message"]["content"]
+            # Extract content from response
+            choice = data["choices"][0]
+            logger.debug(f"Choice keys: {list(choice.keys())}")
+            
+            if "message" not in choice:
+                logger.error(f"Response missing 'message' field: {sanitize_for_logging(str(choice))}")
+                raise ValueError("Invalid response format: missing 'message' field")
+            
+            message = choice["message"]
+            logger.debug(f"Message keys: {list(message.keys())}")
+            
+            result_text = message.get("content")
+            
+            if result_text is None:
+                logger.error(f"Response 'content' is None. Full message: {sanitize_for_logging(str(message))}")
+                logger.error(f"Full response: {sanitize_for_logging(str(data))}")
+                raise ValueError("LLM API returned empty content. The model may have refused to answer or returned an error.")
             
             # Log response (safe)
             logger.info(
