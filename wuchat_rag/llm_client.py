@@ -51,9 +51,15 @@ class LLMClient:
         
         # Normalize provider
         self.provider = (provider or settings.LLM_PROVIDER).lower()
+        logger.debug(f"Initializing LLM client with provider: {self.provider}")
         
         # Validate settings according to provider
-        settings.validate()
+        try:
+            settings.validate()
+            logger.debug("Settings validation passed")
+        except ValueError as e:
+            logger.error(f"Configuration validation failed: {e}")
+            raise
         
         if self.provider == "openrouter":
             self.api_key = api_key or settings.OPENROUTER_API_KEY

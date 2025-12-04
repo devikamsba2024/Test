@@ -7,9 +7,12 @@ Run with: uvicorn api_server:app --host 0.0.0.0 --port 8501 --reload
 
 import logging
 from typing import Optional
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from pydantic import BaseModel
+from starlette.middleware.base import BaseHTTPMiddleware
+import time
 
 from wuchat_rag.api import (
     initialize_index,
@@ -18,12 +21,37 @@ from wuchat_rag.api import (
     get_index_status
 )
 
-# Configure logging
+# Configure logging - respect config settings
+from wuchat_rag.config import settings
 logging.basicConfig(
-    level=logging.INFO,
+    level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO),
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
+
+
+class LoggingMiddleware(BaseHTTPMiddleware):
+    """Middleware to log all HTTP requests and responses."""
+    
+    async def dispatch(self, request: Request, call_next):
+        start_time = time.time()
+        
+        # Log request (without consuming body)
+        logger.info(f"Request: {request.method} {request.url.path}")
+        logger.debug(f"Request headers: {dict(request.headers)}")
+        logger.debug(f"Query params: {dict(request.query_params)}")
+        
+        # Process request
+        try:
+            response = await call_next(request)
+            process_time = time.time() - start_time
+            logger.info(f"Response: {response.status_code} - {process_time:.3f}s")
+            return response
+        except Exception as e:
+            process_time = time.time() - start_time
+            logger.error(f"Request failed after {process_time:.3f}s: {type(e).__name__}: {e}", exc_info=True)
+            raise
+
 
 # Initialize FastAPI app
 app = FastAPI(
@@ -31,6 +59,9 @@ app = FastAPI(
     description="REST API for WuChat RAG question-answering system",
     version="1.0.0"
 )
+
+# Add logging middleware
+app.add_middleware(LoggingMiddleware)
 
 # CORS configuration - allow requests from frontend
 app.add_middleware(
@@ -116,14 +147,24 @@ async def ask_endpoint(request: AskRequest):
     Raises:
         HTTPException: If query is invalid or processing fails
     """
+    # Log incoming request for debugging
+    logger.info(f"Received /api/ask request: query='{request.q[:100] if request.q else None}', "
+                f"user_id={request.user_id}, session_id={request.session_id}")
+    
     try:
         # Extract query from 'q' field
         query = request.q
         if not query or not query.strip():
-            raise HTTPException(status_code=400, detail="Query cannot be empty")
+            error_msg = "Query cannot be empty"
+            logger.warning(f"400 Bad Request: {error_msg}")
+            raise HTTPException(status_code=400, detail=error_msg)
+        
+        logger.debug(f"Processing query: '{query[:200]}...'")
         
         # Get answer from RAG pipeline
         result = answer_question(query)
+        
+        logger.info(f"Successfully processed query, retrieved {result['num_chunks_retrieved']} chunks")
         
         # Return response in format expected by frontend
         return {
@@ -135,10 +176,16 @@ async def ask_endpoint(request: AskRequest):
             "session_id": request.session_id
         }
     except ValueError as e:
-        # Validation errors (e.g., empty query, too long)
-        raise HTTPException(status_code=400, detail=str(e))
+        # Validation errors (e.g., empty query, too long, config issues)
+        error_msg = str(e)
+        logger.error(f"400 Bad Request (ValueError): {error_msg}", exc_info=True)
+        raise HTTPException(status_code=400, detail=error_msg)
+    except HTTPException:
+        # Re-raise HTTP exceptions as-is
+        raise
     except Exception as e:
-        logger.error(f"Error in ask endpoint: {e}", exc_info=True)
+        # Unexpected errors
+        logger.error(f"500 Internal Server Error in /api/ask: {type(e).__name__}: {e}", exc_info=True)
         raise HTTPException(
             status_code=500,
             detail="Internal server error while processing question"

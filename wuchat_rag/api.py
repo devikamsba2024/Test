@@ -263,9 +263,14 @@ def answer_question(user_query: str) -> Dict:
         >>> for source in result["sources"]:
         ...     print(f"- {source['source_file']}")
     """
+    logger.debug(f"answer_question called with query: '{user_query[:100]}...'")
     try:
+        logger.debug("Getting RAG pipeline instance...")
         pipeline = get_rag_pipeline()
+        logger.debug("Calling pipeline.answer_question...")
         response = pipeline.answer_question(user_query)
+        
+        logger.debug(f"Pipeline returned {len(response.sources)} sources")
         
         # Convert to dictionary
         return {
@@ -285,10 +290,11 @@ def answer_question(user_query: str) -> Dict:
         }
     
     except ValueError as e:
-        # Re-raise validation errors
+        # Re-raise validation errors with full context
+        logger.error(f"ValueError in answer_question: {e}", exc_info=True)
         raise
     except Exception as e:
-        logger.error(f"Error answering question: {e}")
+        logger.error(f"Unexpected error in answer_question: {type(e).__name__}: {e}", exc_info=True)
         raise ValueError("Failed to answer question. Please try again.") from e
 
 
