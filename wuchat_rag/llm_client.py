@@ -5,6 +5,7 @@ timeouts, and security considerations.
 """
 
 import logging
+import json
 from typing import Optional, Dict, Any
 import time
 
@@ -193,6 +194,20 @@ class LLMClient:
                         logger.debug(f"Making request to endpoint: {endpoint}")
                         logger.debug(f"Request headers: {dict(self.headers)}")
                         logger.debug(f"Request payload keys: {list(payload.keys())}")
+                        # Log full payload for debugging
+                        try:
+                            payload_json = json.dumps(payload, indent=2, ensure_ascii=False)
+                            # Split into chunks if too long
+                            max_chunk_size = 2000
+                            if len(payload_json) > max_chunk_size:
+                                logger.debug("Full request payload (split into chunks):")
+                                for i in range(0, len(payload_json), max_chunk_size):
+                                    chunk = payload_json[i:i + max_chunk_size]
+                                    logger.debug(f"Payload chunk {i//max_chunk_size + 1}: {chunk}")
+                            else:
+                                logger.debug(f"Full request payload: {payload_json}")
+                        except Exception as e:
+                            logger.debug(f"Full request payload (string representation): {str(payload)}")
                     
                     # Use session for connection pooling and retries
                     response = self.session.post(
@@ -244,7 +259,6 @@ class LLMClient:
             data = response.json()
             logger.debug(f"Response data keys: {list(data.keys())}")
             # Log full parsed response without truncation for debugging
-            import json
             try:
                 # Log full response as JSON (pretty printed, no truncation)
                 response_json = json.dumps(data, indent=2, ensure_ascii=False)
