@@ -20,7 +20,6 @@ except ImportError:
     Retry = None  # type: ignore
 
 from .config import settings
-from .security import sanitize_for_logging
 
 logger = logging.getLogger(__name__)
 
@@ -238,10 +237,26 @@ class LLMClient:
             # Parse response
             data = response.json()
             logger.debug(f"Response data keys: {list(data.keys())}")
-            logger.debug(f"Full LLM response: {sanitize_for_logging(str(data))}")
+            # Log full response without truncation for debugging
+            import json
+            try:
+                # Log full response as JSON (pretty printed, no truncation)
+                response_json = json.dumps(data, indent=2, ensure_ascii=False)
+                # Split into chunks if too long for single log line (some loggers have limits)
+                max_chunk_size = 2000  # Log in chunks if response is very large
+                if len(response_json) > max_chunk_size:
+                    logger.debug("Full LLM response (JSON, split into chunks):")
+                    for i in range(0, len(response_json), max_chunk_size):
+                        chunk = response_json[i:i + max_chunk_size]
+                        logger.debug(f"Response chunk {i//max_chunk_size + 1}: {chunk}")
+                else:
+                    logger.debug(f"Full LLM response (JSON): {response_json}")
+            except Exception as e:
+                # Fallback to string representation if JSON serialization fails
+                logger.debug(f"Full LLM response (string, no truncation): {str(data)}")
             
             if "choices" not in data or not data["choices"]:
-                logger.error(f"Invalid response format from LLM API: {sanitize_for_logging(str(data))}")
+                logger.error(f"Invalid response format from LLM API: {str(data)}")
                 raise ValueError("Invalid response from LLM API")
             
             # Extract content from response
@@ -249,7 +264,7 @@ class LLMClient:
             logger.debug(f"Choice keys: {list(choice.keys())}")
             
             if "message" not in choice:
-                logger.error(f"Response missing 'message' field: {sanitize_for_logging(str(choice))}")
+                logger.error(f"Response missing 'message' field: {str(choice)}")
                 raise ValueError("Invalid response format: missing 'message' field")
             
             message = choice["message"]
@@ -266,8 +281,8 @@ class LLMClient:
             
             # Validate that we have actual text content
             if result_text is None or not isinstance(result_text, str):
-                logger.error(f"Response 'content' and 'reasoning_content' are both None or invalid. Full message: {sanitize_for_logging(str(message))}")
-                logger.error(f"Full response: {sanitize_for_logging(str(data))}")
+                logger.error(f"Response 'content' and 'reasoning_content' are both None or invalid. Full message: {str(message)}")
+                logger.error(f"Full response: {str(data)}")
                 raise ValueError("LLM API returned empty or invalid content. The model may have refused to answer or returned an error.")
             
             # Ensure result_text is a string and not empty
@@ -276,8 +291,8 @@ class LLMClient:
             logger.debug(f"result_text after str().strip(): '{result_text}' (length: {len(result_text) if result_text else 0})")
             if not result_text:
                 logger.error("LLM API returned empty string content")
-                logger.error(f"Full message: {sanitize_for_logging(str(message))}")
-                logger.error(f"Full response: {sanitize_for_logging(str(data))}")
+                logger.error(f"Full message: {str(message)}")
+                logger.error(f"Full response: {str(data)}")
                 raise ValueError("LLM API returned empty content string.")
             
             # Log response (safe) - now we know result_text is a non-empty string
