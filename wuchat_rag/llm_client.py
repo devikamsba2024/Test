@@ -234,10 +234,16 @@ class LLMClient:
             # Check status code
             response.raise_for_status()
             
+            # Log raw response BEFORE parsing (for debugging)
+            raw_response_text = response.text
+            logger.debug(f"Raw LLM response (before parsing): {raw_response_text}")
+            logger.debug(f"Response status code: {response.status_code}")
+            logger.debug(f"Response headers: {dict(response.headers)}")
+            
             # Parse response
             data = response.json()
             logger.debug(f"Response data keys: {list(data.keys())}")
-            # Log full response without truncation for debugging
+            # Log full parsed response without truncation for debugging
             import json
             try:
                 # Log full response as JSON (pretty printed, no truncation)
@@ -245,15 +251,15 @@ class LLMClient:
                 # Split into chunks if too long for single log line (some loggers have limits)
                 max_chunk_size = 2000  # Log in chunks if response is very large
                 if len(response_json) > max_chunk_size:
-                    logger.debug("Full LLM response (JSON, split into chunks):")
+                    logger.debug("Full LLM response (parsed JSON, split into chunks):")
                     for i in range(0, len(response_json), max_chunk_size):
                         chunk = response_json[i:i + max_chunk_size]
                         logger.debug(f"Response chunk {i//max_chunk_size + 1}: {chunk}")
                 else:
-                    logger.debug(f"Full LLM response (JSON): {response_json}")
+                    logger.debug(f"Full LLM response (parsed JSON): {response_json}")
             except Exception as e:
                 # Fallback to string representation if JSON serialization fails
-                logger.debug(f"Full LLM response (string, no truncation): {str(data)}")
+                logger.debug(f"Full LLM response (parsed, string representation): {str(data)}")
             
             if "choices" not in data or not data["choices"]:
                 logger.error(f"Invalid response format from LLM API: {str(data)}")
