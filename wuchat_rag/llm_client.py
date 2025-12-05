@@ -5,7 +5,6 @@ timeouts, and security considerations.
 """
 
 import logging
-import json
 from typing import Optional, Dict, Any
 import time
 
@@ -191,31 +190,7 @@ class LLMClient:
                     if attempt > 0:
                         logger.debug(f"Retry attempt {attempt + 1}/{max_retries} for endpoint: {endpoint}")
                     else:
-                        # Log full HTTP request details
-                        logger.debug("=" * 60)
-                        logger.debug("HTTP REQUEST DETAILS:")
-                        logger.debug(f"Method: POST")
-                        logger.debug(f"URL: {endpoint}")
-                        logger.debug(f"Timeout: {self.timeout}s")
-                        logger.debug(f"Provider: {self.provider}")
-                        logger.debug(f"Model: {self.model}")
-                        logger.debug(f"Request headers: {json.dumps(dict(self.headers), indent=2)}")
-                        logger.debug(f"Request payload keys: {list(payload.keys())}")
-                        # Log full payload for debugging
-                        try:
-                            payload_json = json.dumps(payload, indent=2, ensure_ascii=False)
-                            # Split into chunks if too long
-                            max_chunk_size = 2000
-                            if len(payload_json) > max_chunk_size:
-                                logger.debug("Full request payload (split into chunks):")
-                                for i in range(0, len(payload_json), max_chunk_size):
-                                    chunk = payload_json[i:i + max_chunk_size]
-                                    logger.debug(f"Payload chunk {i//max_chunk_size + 1}: {chunk}")
-                            else:
-                                logger.debug(f"Full request payload: {payload_json}")
-                        except Exception as e:
-                            logger.debug(f"Full request payload (string representation): {str(payload)}")
-                        logger.debug("=" * 60)
+                        logger.debug(f"Making request to endpoint: {endpoint}")
                     
                     # Use session for connection pooling and retries
                     response = self.session.post(
@@ -257,37 +232,8 @@ class LLMClient:
             # Check status code
             response.raise_for_status()
             
-            # Log comprehensive HTTP response details
-            logger.debug("=" * 60)
-            logger.debug("HTTP RESPONSE DETAILS:")
-            logger.debug(f"Status code: {response.status_code}")
-            logger.debug(f"Response headers: {json.dumps(dict(response.headers), indent=2)}")
-            logger.debug(f"Response time: {elapsed:.2f}s")
-            
-            # Log raw response BEFORE parsing (for debugging)
-            raw_response_text = response.text
-            logger.debug(f"Raw response (before parsing, length: {len(raw_response_text)} bytes): {raw_response_text}")
-            
             # Parse response
             data = response.json()
-            logger.debug(f"Parsed response data keys: {list(data.keys())}")
-            # Log full parsed response without truncation for debugging
-            try:
-                # Log full response as JSON (pretty printed, no truncation)
-                response_json = json.dumps(data, indent=2, ensure_ascii=False)
-                # Split into chunks if too long for single log line (some loggers have limits)
-                max_chunk_size = 2000  # Log in chunks if response is very large
-                if len(response_json) > max_chunk_size:
-                    logger.debug("Full parsed response (JSON, split into chunks):")
-                    for i in range(0, len(response_json), max_chunk_size):
-                        chunk = response_json[i:i + max_chunk_size]
-                        logger.debug(f"Response chunk {i//max_chunk_size + 1}: {chunk}")
-                else:
-                    logger.debug(f"Full parsed response (JSON): {response_json}")
-            except Exception as e:
-                # Fallback to string representation if JSON serialization fails
-                logger.debug(f"Full parsed response (string representation): {str(data)}")
-            logger.debug("=" * 60)
             
             if "choices" not in data or not data["choices"]:
                 logger.error(f"Invalid response format from LLM API: {str(data)}")
@@ -295,14 +241,12 @@ class LLMClient:
             
             # Extract content from response
             choice = data["choices"][0]
-            logger.debug(f"Choice keys: {list(choice.keys())}")
             
             if "message" not in choice:
                 logger.error(f"Response missing 'message' field: {str(choice)}")
                 raise ValueError("Invalid response format: missing 'message' field")
             
             message = choice["message"]
-            logger.debug(f"Message keys: {list(message.keys())}")
             
             # Some models (like GPT-OSS-20B) return text in reasoning_content instead of content
             result_text = message.get("content")
@@ -320,9 +264,7 @@ class LLMClient:
                 raise ValueError("LLM API returned empty or invalid content. The model may have refused to answer or returned an error.")
             
             # Ensure result_text is a string and not empty
-            logger.debug(f"result_text before conversion: {result_text} (type: {type(result_text)})")
             result_text = str(result_text).strip()
-            logger.debug(f"result_text after str().strip(): '{result_text}' (length: {len(result_text) if result_text else 0})")
             if not result_text:
                 logger.error("LLM API returned empty string content")
                 logger.error(f"Full message: {str(message)}")
@@ -364,6 +306,7 @@ class LLMClient:
                 )
         
         except requests.exceptions.RequestException as e:
+            endpoint = f"{self.base_url}/chat/completions"
             logger.error(f"LLM API request failed: {e}")
             logger.error(f"Request endpoint: {endpoint}")
             # Security: Don't leak API errors with sensitive info to caller
