@@ -254,10 +254,17 @@ class LLMClient:
             message = choice["message"]
             logger.debug(f"Message keys: {list(message.keys())}")
             
+            # Some models (like GPT-OSS-20B) return text in reasoning_content instead of content
             result_text = message.get("content")
             
+            # Fallback to reasoning_content if content is None (for models like GPT-OSS-20B)
             if result_text is None:
-                logger.error(f"Response 'content' is None. Full message: {sanitize_for_logging(str(message))}")
+                result_text = message.get("reasoning_content")
+                if result_text is not None:
+                    logger.debug("Using reasoning_content as content is None (GPT-OSS-20B model behavior)")
+            
+            if result_text is None:
+                logger.error(f"Response 'content' and 'reasoning_content' are both None. Full message: {sanitize_for_logging(str(message))}")
                 logger.error(f"Full response: {sanitize_for_logging(str(data))}")
                 raise ValueError("LLM API returned empty content. The model may have refused to answer or returned an error.")
             
