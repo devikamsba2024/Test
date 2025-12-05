@@ -273,6 +273,8 @@ class LLMClient:
             result_text = str(result_text).strip()
             if not result_text:
                 logger.error("LLM API returned empty string content")
+                logger.error(f"Full message: {sanitize_for_logging(str(message))}")
+                logger.error(f"Full response: {sanitize_for_logging(str(data))}")
                 raise ValueError("LLM API returned empty content string.")
             
             # Log response (safe) - now we know result_text is a non-empty string
