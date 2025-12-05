@@ -344,7 +344,7 @@ class RAGPipeline:
                     if top_chunk_source_url.startswith('www.'):
                         top_chunk_source_url = 'https://' + top_chunk_source_url
         
-        context = "\n\n---\n\n".join(context_parts)
+        context = settings.CONTEXT_SEPARATOR.join(context_parts)
         
         logger.info(f"Retrieved {len(retrieved)} chunks for query")
         

@@ -66,6 +66,18 @@ class Settings:
     # Security limits
     MAX_QUERY_LENGTH: int = 500  # Characters
     MAX_CHUNK_SIZE: int = 2000  # Characters (safety limit) - increased for better context in program listings
+    MAX_PROMPT_LENGTH: int = 50000  # Maximum prompt length for LLM (prevent abuse)
+    
+    # Retry configuration
+    LLM_MAX_RETRIES: int = 3  # Number of retries for LLM connection errors
+    LLM_RETRY_DELAY_INITIAL: int = 1  # Initial retry delay in seconds (exponential backoff)
+    
+    # Hybrid search weights (must sum to 1.0)
+    HYBRID_SEARCH_SEMANTIC_WEIGHT: float = 0.6  # 60% semantic similarity
+    HYBRID_SEARCH_BM25_WEIGHT: float = 0.4  # 40% BM25 keyword matching
+    
+    # Context formatting
+    CONTEXT_SEPARATOR: str = "\n\n---\n\n"  # Separator between chunks in context
     
     # Logging
     LOG_LEVEL: str = "INFO"

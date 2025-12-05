@@ -343,7 +343,10 @@ class ChromaVectorStore:
             # Weighted combination: 60% semantic, 40% BM25 (balance semantic understanding with keyword matching)
             # Semantic search captures meaning better, BM25 helps with exact keyword matches
             if bm25_score > 0:
-                combined_score = 0.6 * semantic_score + 0.4 * bm25_score
+                combined_score = (
+                    settings.HYBRID_SEARCH_SEMANTIC_WEIGHT * semantic_score +
+                    settings.HYBRID_SEARCH_BM25_WEIGHT * bm25_score
+                )
             else:
                 combined_score = semantic_score  # Use semantic only if no BM25 match
             

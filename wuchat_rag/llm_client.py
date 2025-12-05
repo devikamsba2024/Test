@@ -146,10 +146,9 @@ class LLMClient:
             raise ValueError("Prompt must be a non-empty string")
         
         # Security: Limit prompt length (prevent abuse)
-        max_prompt_len = 50000  # Reasonable limit
-        if len(prompt) > max_prompt_len:
+        if len(prompt) > settings.MAX_PROMPT_LENGTH:
             logger.warning(f"Prompt length {len(prompt)} exceeds limit, truncating")
-            prompt = prompt[:max_prompt_len]
+            prompt = prompt[:settings.MAX_PROMPT_LENGTH]
         
         temperature = temperature if temperature is not None else settings.LLM_TEMPERATURE
         max_tokens = max_tokens if max_tokens is not None else settings.LLM_MAX_TOKENS
@@ -179,8 +178,8 @@ class LLMClient:
         
         try:
             # Manual retry loop for connection errors (urllib3 retries don't always catch these)
-            max_retries = 3
-            retry_delay = 1  # Start with 1 second delay
+            max_retries = settings.LLM_MAX_RETRIES
+            retry_delay = settings.LLM_RETRY_DELAY_INITIAL
             endpoint = f"{self.base_url}/chat/completions"
             response = None
             last_exception = None

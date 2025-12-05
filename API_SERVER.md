@@ -249,6 +249,45 @@ Then configure your frontend to use `http://localhost:8502` for API calls.
 
 5. **Input Validation:** The underlying `wuchat_rag.api` functions already handle validation, but you may want additional middleware for defense in depth.
 
+## LLM Connection Retry Logic
+
+The LLM client implements automatic retry logic to handle connection failures and transient errors.
+
+### Connection Errors (ConnectionError, Timeout)
+
+For connection errors, the system performs **3 retries** (4 total attempts: 1 initial + 3 retries) with exponential backoff:
+
+- **Attempt 1:** Immediate (initial request)
+- **Attempt 2:** Wait 1 second, then retry
+- **Attempt 3:** Wait 2 seconds, then retry
+- **Attempt 4:** Wait 4 seconds, then retry
+
+**Total maximum wait time:** ~7 seconds (1 + 2 + 4 seconds)
+
+### HTTP Status Code Errors (429, 500, 502, 503, 504)
+
+For HTTP status code errors, the system performs **3 retries** via urllib3 retry strategy:
+
+- Retries on status codes: `429` (Too Many Requests), `500` (Internal Server Error), `502` (Bad Gateway), `503` (Service Unavailable), `504` (Gateway Timeout)
+- Backoff delays: 1, 2, 4 seconds between retries
+
+### Implementation Details
+
+The retry logic is implemented in `wuchat_rag/llm_client.py`:
+
+1. **Manual retry loop** handles `ConnectionError` and `Timeout` exceptions (lines 182-224)
+2. **urllib3 retry strategy** handles HTTP status code errors (lines 101-109)
+
+This dual approach ensures robust handling of both network-level connection issues and application-level HTTP errors.
+
+### Logging
+
+When retries occur, you'll see warning logs like:
+```
+Connection attempt 1 failed: [error]. Retrying in 1 seconds...
+Connection attempt 2 failed: [error]. Retrying in 2 seconds...
+```
+
 ## Troubleshooting
 
 ### CORS Errors

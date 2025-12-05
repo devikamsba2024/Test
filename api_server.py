@@ -56,7 +56,7 @@ for logger_name in ["uvicorn", "uvicorn.access", "uvicorn.error", "fastapi", "ht
     logging.getLogger(logger_name).setLevel(log_level)
 
 # Function to ensure log level is set (call this if logging gets reset)
-def ensure_debug_logging():
+def ensure_debug_logging() -> None:
     """Ensure DEBUG logging is enabled - call this if logs aren't showing DEBUG."""
     current_level = logging.root.level
     if current_level > logging.DEBUG:

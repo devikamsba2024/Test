@@ -5,7 +5,7 @@ query-document relationships at a deeper semantic level.
 """
 
 import logging
-from typing import List, Tuple, Optional
+from typing import List, Tuple, Optional, Any
 import torch
 
 from .ingest import DocumentChunk
@@ -96,7 +96,7 @@ def _get_device() -> str:
     return device
 
 
-def _load_reranker_model():
+def _load_reranker_model() -> Tuple[Optional[Any], Optional[Any]]:
     """Lazy load reranker model and tokenizer from Hugging Face.
     
     Automatically downloads models from Hugging Face if not cached locally.
