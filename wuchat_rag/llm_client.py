@@ -263,18 +263,25 @@ class LLMClient:
                 if result_text is not None:
                     logger.debug("Using reasoning_content as content is None (GPT-OSS-20B model behavior)")
             
-            if result_text is None:
-                logger.error(f"Response 'content' and 'reasoning_content' are both None. Full message: {sanitize_for_logging(str(message))}")
+            # Validate that we have actual text content
+            if result_text is None or not isinstance(result_text, str):
+                logger.error(f"Response 'content' and 'reasoning_content' are both None or invalid. Full message: {sanitize_for_logging(str(message))}")
                 logger.error(f"Full response: {sanitize_for_logging(str(data))}")
-                raise ValueError("LLM API returned empty content. The model may have refused to answer or returned an error.")
+                raise ValueError("LLM API returned empty or invalid content. The model may have refused to answer or returned an error.")
             
-            # Log response (safe)
+            # Ensure result_text is a string and not empty
+            result_text = str(result_text).strip()
+            if not result_text:
+                logger.error("LLM API returned empty string content")
+                raise ValueError("LLM API returned empty content string.")
+            
+            # Log response (safe) - now we know result_text is a non-empty string
             logger.info(
                 f"LLM API call completed in {elapsed:.2f}s, "
                 f"response_length={len(result_text)}"
             )
             
-            return result_text.strip()
+            return result_text
         
         except requests.exceptions.Timeout:
             logger.error(f"LLM request timed out after {self.timeout}s")
