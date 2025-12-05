@@ -72,10 +72,26 @@ docker compose down
    docker-compose up -d
    ```
 
-5. **Access the application:**
+5. **Enable GPU support (optional, if you have NVIDIA GPU):**
+   ```bash
+   # Option 1: Use the setup script
+   ./setup-gpu.sh enable
+   docker compose up -d
+   
+   # Option 2: Manually create docker-compose.override.yml
+   cp docker-compose.override.yml.example docker-compose.override.yml
+   docker compose up -d
+   ```
+   
+   **Note:** GPU support requires:
+   - NVIDIA drivers installed on host
+   - nvidia-docker2 installed: `sudo apt-get install nvidia-docker2`
+   - Docker daemon restarted after installing nvidia-docker2
+
+6. **Access the application:**
    - Open http://localhost:8501 in your browser
 
-6. **View logs:**
+7. **View logs:**
    ```bash
    docker-compose logs -f
    ```

@@ -10,15 +10,10 @@ services:
     # On Linux, this allows container to access services on host machine
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    # GPU support - enabled for NVIDIA GPU
-    # See GPU_SETUP.md for detailed instructions
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
+    # GPU support - controlled via ENABLE_GPU environment variable
+    # Set ENABLE_GPU=true in .env to enable GPU support
+    # Note: Requires nvidia-docker2 and NVIDIA drivers on host
+    # See DEPLOYMENT.md for GPU setup instructions
     environment:
       # LLM Provider (openrouter or vllm)
       - WUCHAT_LLM_PROVIDER=${WUCHAT_LLM_PROVIDER:-openrouter}
