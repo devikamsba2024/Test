@@ -270,7 +270,9 @@ class LLMClient:
                 raise ValueError("LLM API returned empty or invalid content. The model may have refused to answer or returned an error.")
             
             # Ensure result_text is a string and not empty
+            logger.debug(f"result_text before conversion: {result_text} (type: {type(result_text)})")
             result_text = str(result_text).strip()
+            logger.debug(f"result_text after str().strip(): '{result_text}' (length: {len(result_text) if result_text else 0})")
             if not result_text:
                 logger.error("LLM API returned empty string content")
                 logger.error(f"Full message: {sanitize_for_logging(str(message))}")
