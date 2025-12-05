@@ -53,7 +53,7 @@ class Settings:
     LOCAL_LLM_API_KEY: Optional[str] = None  # Optional bearer for secured local endpoints
     LLM_TIMEOUT_SECONDS: int = 30
     LLM_TEMPERATURE: float = 0.1  # Lower for more deterministic RAG answers
-    LLM_MAX_TOKENS: int = 4000
+    LLM_MAX_TOKENS: int = 1000
     
     # Retrieval configuration
     MAX_RETRIEVED_CHUNKS: int = 20  # Increased to capture more relevant chunks including program listings
