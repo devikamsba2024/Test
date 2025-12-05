@@ -238,6 +238,7 @@ class LLMClient:
             # Parse response
             data = response.json()
             logger.debug(f"Response data keys: {list(data.keys())}")
+            logger.debug(f"Full LLM response: {sanitize_for_logging(str(data))}")
             
             if "choices" not in data or not data["choices"]:
                 logger.error(f"Invalid response format from LLM API: {sanitize_for_logging(str(data))}")
