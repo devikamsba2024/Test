@@ -46,10 +46,10 @@ class Settings:
     # LLM configuration
     LLM_PROVIDER: str = "openrouter"  # Supported: openrouter, vllm
     OPENROUTER_API_KEY: Optional[str] = None
-    OPENROUTER_MODEL: str = "openai/gpt-4o-mini"  # Can be changed via env
+    OPENROUTER_MODEL: str = "openai/gpt-oss-20b"  # GPT-OSS-20B model via OpenRouter
     OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
     LOCAL_LLM_BASE_URL: str = "http://localhost:8000/v1"  # vLLM OpenAI-compatible server
-    LOCAL_LLM_MODEL: str = "local-llm"
+    LOCAL_LLM_MODEL: str = "openai/gpt-oss-20b"  # GPT-OSS-20B model via vLLM
     LOCAL_LLM_API_KEY: Optional[str] = None  # Optional bearer for secured local endpoints
     LLM_TIMEOUT_SECONDS: int = 30
     LLM_TEMPERATURE: float = 0.1  # Lower for more deterministic RAG answers

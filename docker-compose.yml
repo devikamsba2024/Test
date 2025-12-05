@@ -25,11 +25,11 @@ services:
       
       # OpenRouter API Key (required if using openrouter)
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
-      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-openai/gpt-4o-mini}
+      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-openai/gpt-oss-20b}
       
       # vLLM Configuration (required if using vllm)
-      - LOCAL_LLM_BASE_URL=${LOCAL_LLM_BASE_URL:-http://localhost:8000/v1}
-      - LOCAL_LLM_MODEL=${LOCAL_LLM_MODEL:-local-llm}
+      - LOCAL_LLM_BASE_URL=${LOCAL_LLM_BASE_URL:-http://localhost:8001/v1}
+      - LOCAL_LLM_MODEL=${LOCAL_LLM_MODEL:-openai/gpt-oss-20b}
       - LOCAL_LLM_API_KEY=${LOCAL_LLM_API_KEY:-}
       
       # Optional: Override defaults
