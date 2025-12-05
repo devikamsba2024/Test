@@ -191,8 +191,15 @@ class LLMClient:
                     if attempt > 0:
                         logger.debug(f"Retry attempt {attempt + 1}/{max_retries} for endpoint: {endpoint}")
                     else:
-                        logger.debug(f"Making request to endpoint: {endpoint}")
-                        logger.debug(f"Request headers: {dict(self.headers)}")
+                        # Log full HTTP request details
+                        logger.debug("=" * 60)
+                        logger.debug("HTTP REQUEST DETAILS:")
+                        logger.debug(f"Method: POST")
+                        logger.debug(f"URL: {endpoint}")
+                        logger.debug(f"Timeout: {self.timeout}s")
+                        logger.debug(f"Provider: {self.provider}")
+                        logger.debug(f"Model: {self.model}")
+                        logger.debug(f"Request headers: {json.dumps(dict(self.headers), indent=2)}")
                         logger.debug(f"Request payload keys: {list(payload.keys())}")
                         # Log full payload for debugging
                         try:
@@ -208,6 +215,7 @@ class LLMClient:
                                 logger.debug(f"Full request payload: {payload_json}")
                         except Exception as e:
                             logger.debug(f"Full request payload (string representation): {str(payload)}")
+                        logger.debug("=" * 60)
                     
                     # Use session for connection pooling and retries
                     response = self.session.post(
@@ -249,15 +257,20 @@ class LLMClient:
             # Check status code
             response.raise_for_status()
             
+            # Log comprehensive HTTP response details
+            logger.debug("=" * 60)
+            logger.debug("HTTP RESPONSE DETAILS:")
+            logger.debug(f"Status code: {response.status_code}")
+            logger.debug(f"Response headers: {json.dumps(dict(response.headers), indent=2)}")
+            logger.debug(f"Response time: {elapsed:.2f}s")
+            
             # Log raw response BEFORE parsing (for debugging)
             raw_response_text = response.text
-            logger.debug(f"Raw LLM response (before parsing): {raw_response_text}")
-            logger.debug(f"Response status code: {response.status_code}")
-            logger.debug(f"Response headers: {dict(response.headers)}")
+            logger.debug(f"Raw response (before parsing, length: {len(raw_response_text)} bytes): {raw_response_text}")
             
             # Parse response
             data = response.json()
-            logger.debug(f"Response data keys: {list(data.keys())}")
+            logger.debug(f"Parsed response data keys: {list(data.keys())}")
             # Log full parsed response without truncation for debugging
             try:
                 # Log full response as JSON (pretty printed, no truncation)
@@ -265,15 +278,16 @@ class LLMClient:
                 # Split into chunks if too long for single log line (some loggers have limits)
                 max_chunk_size = 2000  # Log in chunks if response is very large
                 if len(response_json) > max_chunk_size:
-                    logger.debug("Full LLM response (parsed JSON, split into chunks):")
+                    logger.debug("Full parsed response (JSON, split into chunks):")
                     for i in range(0, len(response_json), max_chunk_size):
                         chunk = response_json[i:i + max_chunk_size]
                         logger.debug(f"Response chunk {i//max_chunk_size + 1}: {chunk}")
                 else:
-                    logger.debug(f"Full LLM response (parsed JSON): {response_json}")
+                    logger.debug(f"Full parsed response (JSON): {response_json}")
             except Exception as e:
                 # Fallback to string representation if JSON serialization fails
-                logger.debug(f"Full LLM response (parsed, string representation): {str(data)}")
+                logger.debug(f"Full parsed response (string representation): {str(data)}")
+            logger.debug("=" * 60)
             
             if "choices" not in data or not data["choices"]:
                 logger.error(f"Invalid response format from LLM API: {str(data)}")
