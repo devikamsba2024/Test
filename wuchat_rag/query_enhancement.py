@@ -80,9 +80,9 @@ def expand_query_with_synonyms(query: str) -> str:
     """Expand query with abbreviations for BM25 keyword search.
     
     Only expands abbreviations to help keyword matching:
-    - "MS" -> "Master's" or "M.S" or "Master of Science"
-    - "MBA" -> "Master of Business Administration"
-    - "PhD" -> "Ph.D" or "Doctor of Philosophy"
+    - "MS" -> "Master's" or "M.S" (in addition to "Master of Science")
+    - "MBA" -> "M.B.A" (in addition to "Master of Business Administration")
+    - "PhD" -> "Ph.D" (in addition to "Doctor of Philosophy")
     - etc.
     
     Does NOT add synonyms like "degree" to "program" queries, as programs
@@ -97,31 +97,32 @@ def expand_query_with_synonyms(query: str) -> str:
     Returns:
         Query with abbreviations expanded for keyword matching
     """
-    # Expand abbreviations - this helps BM25 match documents that use
-    # different forms of the same abbreviation
+    # First expand abbreviations (MS -> Master of Science, etc.)
     expanded_query = expand_abbreviations(query)
     
-    # Also add common variations of abbreviations for better keyword matching
-    # This helps when documents use "Master's" but query says "MS"
+    # Add common variations of abbreviations for better keyword matching
+    # This helps when documents use "Master's" or "M.S" but query says "MS"
+    # Only add variations, don't duplicate the full form
     abbreviation_variations = {
-        r'\bMaster of Science\b': 'Master of Science Master\'s M.S',
-        r'\bMaster of Business Administration\b': 'Master of Business Administration MBA M.B.A',
-        r'\bMaster of Arts\b': 'Master of Arts M.A',
-        r'\bBachelor of Science\b': 'Bachelor of Science B.S',
-        r'\bBachelor of Arts\b': 'Bachelor of Arts B.A',
-        r'\bDoctor of Philosophy\b': 'Doctor of Philosophy Ph.D PhD',
+        r'\bMaster of Science\b': "Master's M.S",
+        r'\bMaster of Business Administration\b': 'MBA M.B.A',
+        r'\bMaster of Arts\b': 'M.A',
+        r'\bBachelor of Science\b': 'B.S',
+        r'\bBachelor of Arts\b': 'B.A',
+        r'\bDoctor of Philosophy\b': 'Ph.D PhD',
     }
     
     for pattern, variations in abbreviation_variations.items():
         if re.search(pattern, expanded_query, flags=re.IGNORECASE):
-            # Add variations after the full form
-            expanded_query = re.sub(
-                pattern,
-                lambda m: f"{m.group(0)} {variations}",
-                expanded_query,
-                flags=re.IGNORECASE,
-                count=1
-            )
+            # Add variations after the full form (only if not already present)
+            if not re.search(r'\b' + variations.split()[0] + r'\b', expanded_query, flags=re.IGNORECASE):
+                expanded_query = re.sub(
+                    pattern,
+                    lambda m: f"{m.group(0)} {variations}",
+                    expanded_query,
+                    flags=re.IGNORECASE,
+                    count=1
+                )
             break  # Only expand first match to avoid duplication
     
     if expanded_query != query:
