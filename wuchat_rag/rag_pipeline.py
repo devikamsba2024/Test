@@ -159,11 +159,32 @@ class RAGPipeline:
         query_lower = sanitized_query.lower()
         is_list_query = any(word in query_lower for word in ['list', 'what are', 'show me', 'which', 'name some', 'tell me about', 'some of'])
         
-        # For list queries, retrieve more chunks to ensure we have enough from list documents
-        retrieval_k = settings.MAX_RETRIEVED_CHUNKS * 3 if is_list_query else settings.MAX_RETRIEVED_CHUNKS * 2
+        # Set final retrieval count (exact number we want)
+        # Normal query: 40 chunks, List query: 60 chunks
+        final_retrieval_k = settings.MAX_RETRIEVED_CHUNKS * 3 if is_list_query else settings.MAX_RETRIEVED_CHUNKS * 2
+        
+        # For individual queries, retrieve slightly more to account for deduplication
+        # With 3 semantic queries + 1 BM25, we need some buffer for RRF deduplication
+        # Retrieve k per query, which gives us ~3k-4k chunks before deduplication
+        # After RRF and deduplication, we'll get approximately k chunks
+        retrieval_k = final_retrieval_k
         
         # Strategy: Multiple semantic queries + BM25 with enhanced query
         retrieval_results = []
+        
+        # Run BM25 search ONCE (same query for all semantic queries)
+        # This avoids running BM25 3 times with identical queries
+        # Retrieve k chunks (not k * 2) to reduce over-retrieval
+        bm25_results = None
+        if settings.USE_HYBRID_SEARCH:
+            try:
+                from wuchat_rag.vectorstore import BM25_AVAILABLE
+                if BM25_AVAILABLE:
+                    bm25_results = self.vector_store._bm25_search(bm25_query, k=retrieval_k)
+                    logger.debug(f"BM25 search (run once): {len(bm25_results) if bm25_results else 0} results")
+            except Exception as e:
+                logger.warning(f"BM25 search failed: {e}")
+                bm25_results = None
         
         # Retrieve with each paraphrased semantic query
         for semantic_query in semantic_queries:
@@ -173,7 +194,8 @@ class RAGPipeline:
                 k=retrieval_k,
                 score_threshold=settings.RETRIEVAL_SCORE_THRESHOLD,
                 query_text=bm25_query,  # Enhanced query for BM25 keyword search (same for all)
-                use_bm25=settings.USE_HYBRID_SEARCH
+                use_bm25=settings.USE_HYBRID_SEARCH,
+                precomputed_bm25_results=bm25_results  # Pass pre-computed BM25 results
             )
             if retrieved:
                 retrieval_results.append(retrieved)
@@ -186,7 +208,8 @@ class RAGPipeline:
                 k=retrieval_k,
                 score_threshold=settings.RETRIEVAL_SCORE_THRESHOLD,
                 query_text=bm25_query,
-                use_bm25=settings.USE_HYBRID_SEARCH
+                use_bm25=settings.USE_HYBRID_SEARCH,
+                precomputed_bm25_results=bm25_results  # Reuse pre-computed BM25 results
             )
             if retrieved_original:
                 retrieval_results.append(retrieved_original)
@@ -211,6 +234,11 @@ class RAGPipeline:
                             all_retrieved[chunk_id] = (chunk, score)
                 retrieved = list(all_retrieved.values())
                 retrieved.sort(key=lambda x: x[1], reverse=True)
+        
+        # Limit to final retrieval count (40 for normal, 60 for list queries)
+        if retrieved:
+            retrieved = retrieved[:final_retrieval_k]
+            logger.debug(f"Limited results to {len(retrieved)} chunks (final_retrieval_k={final_retrieval_k})")
         
         # Semantic reranking with model (or keyword boost fallback)
         if settings.USE_RERANKING and retrieved:

@@ -163,6 +163,7 @@ class ChromaVectorStore:
         self._bm25_index: Optional[BM25Okapi] = None
         self._bm25_chunk_texts: List[str] = []
         self._bm25_chunk_ids: List[str] = []
+        self._bm25_chunk_metadatas: List[Dict[str, Any]] = []
         
         # Build BM25 index if collection has documents
         if self.collection.count() > 0:
@@ -228,12 +229,14 @@ class ChromaVectorStore:
                 self._bm25_index = None
                 self._bm25_chunk_texts = []
                 self._bm25_chunk_ids = []
+                self._bm25_chunk_metadatas = []
                 return
             
             # Tokenize documents for BM25
             tokenized_docs = []
             chunk_texts = []
             chunk_ids = []
+            chunk_metadatas = []
             
             for i, doc in enumerate(all_results["documents"]):
                 # Simple tokenization (split on whitespace and lowercase)
@@ -241,11 +244,16 @@ class ChromaVectorStore:
                 tokenized_docs.append(tokens)
                 chunk_texts.append(doc)
                 chunk_ids.append(all_results["ids"][i])
+                # Store metadata for each chunk
+                chunk_metadatas.append(
+                    all_results["metadatas"][i] if all_results["metadatas"] and i < len(all_results["metadatas"]) else {}
+                )
             
             # Build BM25 index
             self._bm25_index = BM25Okapi(tokenized_docs)
             self._bm25_chunk_texts = chunk_texts
             self._bm25_chunk_ids = chunk_ids
+            self._bm25_chunk_metadatas = chunk_metadatas
             
             logger.debug(f"Updated BM25 index with {len(chunk_texts)} chunks")
         except Exception as e:
@@ -256,7 +264,7 @@ class ChromaVectorStore:
         self,
         query: str,
         k: int = 10
-    ) -> List[Tuple[str, float]]:
+    ) -> List[Tuple[str, float, Dict[str, Any], str]]:
         """Perform BM25 keyword search.
         
         Args:
@@ -264,7 +272,7 @@ class ChromaVectorStore:
             k: Number of results to return
             
         Returns:
-            List of tuples (chunk_id, bm25_score)
+            List of tuples (chunk_id, bm25_score, metadata, document_text)
         """
         if not BM25_AVAILABLE or not self._bm25_index:
             return []
@@ -276,15 +284,18 @@ class ChromaVectorStore:
             # Get BM25 scores
             scores = self._bm25_index.get_scores(query_tokens)
             
-            # Create list of (chunk_id, score) tuples
-            results = list(zip(self._bm25_chunk_ids, scores))
+            # Create list of (chunk_id, score, metadata, document_text) tuples
+            results = []
+            for i, chunk_id in enumerate(self._bm25_chunk_ids):
+                score = scores[i]
+                if score > 0:  # Only include chunks with non-zero scores
+                    metadata = self._bm25_chunk_metadatas[i] if i < len(self._bm25_chunk_metadatas) else {}
+                    document_text = self._bm25_chunk_texts[i] if i < len(self._bm25_chunk_texts) else ""
+                    results.append((chunk_id, score, metadata, document_text))
             
             # Sort by score (descending) and return top k
             results.sort(key=lambda x: x[1], reverse=True)
             results = results[:k]
-            
-            # Filter out zero scores
-            results = [(chunk_id, score) for chunk_id, score in results if score > 0]
             
             logger.debug(f"BM25 search returned {len(results)} results for query: {query[:50]}")
             return results
@@ -298,7 +309,8 @@ class ChromaVectorStore:
         k: int = 5,
         score_threshold: float = 0.3,
         query_text: Optional[str] = None,
-        use_bm25: bool = True
+        use_bm25: bool = True,
+        precomputed_bm25_results: Optional[List[Tuple[str, float, Dict[str, Any], str]]] = None
     ) -> List[Tuple[DocumentChunk, float]]:
         """Retrieve most relevant chunks using hybrid semantic + BM25 search.
         
@@ -317,9 +329,11 @@ class ChromaVectorStore:
             return []
         
         # Strategy 1: Semantic search
+        # Retrieve k chunks (not k * 2) to reduce over-retrieval
+        # Multiple queries will provide enough diversity, and RRF will combine them
         semantic_results = self.collection.query(
             query_embeddings=[query_embedding],
-            n_results=min(k * 2, self.collection.count())  # Get more for combination
+            n_results=min(k, self.collection.count())  # Retrieve exactly k chunks
         )
         
         # Build semantic scores map
@@ -339,16 +353,29 @@ class ChromaVectorStore:
                     }
         
         # Strategy 2: BM25 keyword search (if enabled and query text provided)
+        # Use pre-computed BM25 results if provided (to avoid running BM25 multiple times)
         bm25_scores: Dict[str, float] = {}
         if use_bm25 and query_text and BM25_AVAILABLE:
-            bm25_results = self._bm25_search(query_text, k=k * 2)
+            if precomputed_bm25_results is not None:
+                # Use pre-computed BM25 results (already computed once)
+                bm25_results = precomputed_bm25_results
+            else:
+                # Compute BM25 results (fallback if not pre-computed)
+                bm25_results = self._bm25_search(query_text, k=k * 2)
             
-            # Normalize BM25 scores to 0-1 range
+            # Normalize BM25 scores to 0-1 range and add chunk data to chunk_data
             if bm25_results:
-                max_bm25 = max(score for _, score in bm25_results) if bm25_results else 1.0
+                max_bm25 = max(score for _, score, _, _ in bm25_results) if bm25_results else 1.0
                 if max_bm25 > 0:
-                    for chunk_id, score in bm25_results:
-                        bm25_scores[chunk_id] = score / max_bm25  # Normalize to 0-1
+                    for chunk_id, score, metadata, document_text in bm25_results:
+                        normalized_score = score / max_bm25  # Normalize to 0-1
+                        bm25_scores[chunk_id] = normalized_score
+                        # Add chunk data to chunk_data dictionary (so we don't need to fetch later)
+                        if chunk_id not in chunk_data:
+                            chunk_data[chunk_id] = {
+                                "metadata": metadata,
+                                "document": document_text
+                            }
         
         # Combine results: get all unique chunk IDs
         all_chunk_ids = set(semantic_scores.keys()) | set(bm25_scores.keys())
@@ -421,6 +448,7 @@ class ChromaVectorStore:
             self._bm25_index = None
             self._bm25_chunk_texts = []
             self._bm25_chunk_ids = []
+            self._bm25_chunk_metadatas = []
             logger.info("Cleared vector store")
         except Exception as e:
             logger.error(f"Error clearing vector store: {e}")
