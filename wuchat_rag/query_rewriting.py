@@ -14,12 +14,100 @@ from .security import sanitize_for_logging
 logger = logging.getLogger(__name__)
 
 
+def generate_smart_queries(
+    query: str,
+    llm_client: Optional[LLMClient] = None,
+    num_queries: int = 2
+) -> List[str]:
+    """Generate smart query variations using strategic decomposition and expansion.
+    
+    Creates 2 strategic queries that:
+    1. Decompose complex queries into focused sub-queries
+    2. Expand with related terms and synonyms
+    3. Target different aspects of the query
+    
+    This is more efficient and targeted than simple paraphrasing.
+    
+    Args:
+        query: Original user query
+        llm_client: Optional LLM client
+        num_queries: Number of queries to generate (default: 2)
+        
+    Returns:
+        List of strategic queries (includes original as first item)
+    """
+    try:
+        llm = llm_client or get_llm_client()
+        
+        smart_prompt = f"""Generate {num_queries - 1} strategic query variations for semantic search. Use smart decomposition and expansion:
+
+Original question: {query}
+
+IMPORTANT: In this context, "WSU" refers to Wichita State University.
+
+STRATEGY:
+1. **Query Decomposition**: Break complex queries into focused sub-queries
+   - Example: "business programs" -> ["business degree programs", "business majors"]
+   - Example: "MS Business Analytics" -> ["Master of Science Business Analytics", "MSBA program"]
+   
+2. **Term Expansion**: Add related terms and synonyms
+   - Example: "programs" -> add "degrees", "majors", "courses" (if relevant)
+   - Example: "offered" -> add "available", "provided"
+   
+3. **Aspect Variation**: Target different aspects
+   - If asking "what programs", create queries focusing on: program names, degree types, requirements
+   - If asking "who is", create queries focusing on: role, name, title
+   
+4. **Abbreviation Expansion**: Always expand abbreviations
+   - "MS" -> "Master of Science"
+   - "MSBA" -> "Master of Science in Business Analytics"
+   - "MBA" -> "Master of Business Administration"
+   
+RULES:
+- Each query should be optimized for finding specific information
+- Queries should complement each other (different angles, not just rephrasing)
+- Keep important keywords (program names, degree types, subjects, university names)
+- Make queries concise and searchable
+- Output ONLY the {num_queries - 1} strategic queries, one per line, nothing else
+
+Strategic queries:"""
+        
+        response = llm.generate(
+            prompt=smart_prompt,
+            temperature=0.2,  # Lower temperature for more focused, strategic queries
+            max_tokens=150
+        )
+        
+        # Parse the response - split by newlines
+        queries = [query]  # Always include original
+        for line in response.strip().split('\n'):
+            line = line.strip()
+            # Remove numbering if present (1., 2., etc.)
+            line = re.sub(r'^\d+[\.\)]\s*', '', line)
+            # Remove quotes
+            line = line.strip('"').strip("'").strip()
+            if line and line.lower() != query.lower() and len(line) > 5:
+                queries.append(line)
+        
+        # Limit to num_queries
+        queries = queries[:num_queries]
+        
+        logger.debug(f"Generated {len(queries)} smart query variations: {queries}")
+        return queries
+    
+    except Exception as e:
+        logger.warning(f"Smart query generation failed, using original query: {e}")
+        return [query]
+
+
 def generate_paraphrased_queries(
     query: str,
     llm_client: Optional[LLMClient] = None,
     num_variations: int = 3
 ) -> List[str]:
     """Generate multiple paraphrased versions of the query for better semantic retrieval.
+    
+    DEPRECATED: Use generate_smart_queries() instead for better efficiency.
     
     Creates 2-3 queries with similar meaning but different word usage and phrasing.
     This improves recall by catching chunks that use different terminology.
@@ -32,54 +120,8 @@ def generate_paraphrased_queries(
     Returns:
         List of paraphrased queries (includes original as first item)
     """
-    try:
-        llm = llm_client or get_llm_client()
-        
-        paraphrase_prompt = f"""Generate {num_variations - 1} paraphrased versions of the following question. Each version should:
-- Have the same meaning and intent
-- Use different words and phrasing
-- Be optimized for finding information in academic documents
-- Keep all important keywords (program names, degree types, subjects, university names)
-
-Original question: {query}
-
-IMPORTANT: In this context, "WSU" refers to Wichita State University.
-
-Instructions:
-- Expand abbreviations: "MS" -> "Master of Science", "MSBA" -> "Master of Science in Business Analytics"
-- Use different phrasings: "what are" -> "list", "show me", "tell me about"
-- Vary word order and structure
-- Keep the core intent identical
-- Output ONLY the paraphrased queries, one per line, nothing else
-
-Paraphrased queries:"""
-        
-        response = llm.generate(
-            prompt=paraphrase_prompt,
-            temperature=0.3,  # Slightly higher for variation
-            max_tokens=200
-        )
-        
-        # Parse the response - split by newlines
-        paraphrased = [query]  # Always include original
-        for line in response.strip().split('\n'):
-            line = line.strip()
-            # Remove numbering if present (1., 2., etc.)
-            line = re.sub(r'^\d+[\.\)]\s*', '', line)
-            # Remove quotes
-            line = line.strip('"').strip("'").strip()
-            if line and line.lower() != query.lower() and len(line) > 5:
-                paraphrased.append(line)
-        
-        # Limit to num_variations
-        paraphrased = paraphrased[:num_variations]
-        
-        logger.debug(f"Generated {len(paraphrased)} query variations: {paraphrased}")
-        return paraphrased
-    
-    except Exception as e:
-        logger.warning(f"Paraphrase generation failed, using original query: {e}")
-        return [query]
+    # Use smart query generation instead
+    return generate_smart_queries(query, llm_client, num_variations=num_variations)
 
 
 def rewrite_query_with_llm(

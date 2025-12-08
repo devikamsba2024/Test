@@ -132,13 +132,14 @@ class RAGPipeline:
         # Prepare queries for retrieval
         # Strategy: Multiple semantic queries (paraphrased) + Enhanced BM25 query
         
-        # For semantic search: Generate 2-3 paraphrased queries with different word usage
-        # This improves recall by catching chunks with different terminology
+        # For semantic search: Generate 2 smart queries using strategic decomposition and expansion
+        # This is more efficient and targeted than simple paraphrasing
         if settings.USE_QUERY_REWRITING:
-            semantic_queries = generate_paraphrased_queries(
+            from .query_rewriting import generate_smart_queries
+            semantic_queries = generate_smart_queries(
                 rewritten_query if rewritten_query != sanitized_query else sanitized_query,
                 llm_client=self.llm_client,
-                num_variations=3
+                num_queries=2  # Reduced from 3 to 2 for efficiency
             )
         else:
             semantic_queries = [sanitized_query]
