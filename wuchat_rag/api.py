@@ -30,33 +30,47 @@ _embedding_model: Optional[EmbeddingModel] = None
 _rag_pipeline: Optional[RAGPipeline] = None
 _last_indexed_file_count: int = 0
 _last_indexed_file_hashes: set = set()
+_last_indexed_file_mtimes: Dict[str, float] = {}  # Track file modification times
 
 
-def _get_document_files_info(docs_folder: Optional[Path] = None) -> Tuple[int, set]:
+def _get_document_files_info(docs_folder: Optional[Path] = None) -> Tuple[int, set, Dict[str, float]]:
     """Get information about document files in the folder.
     
     Args:
         docs_folder: Optional override for docs folder
         
     Returns:
-        Tuple of (file_count, set of file paths)
+        Tuple of (file_count, set of file paths, dict of file_path -> mtime)
     """
     if docs_folder is None:
         docs_folder = settings.DOCS_ROOT
     
     if not docs_folder.exists():
-        return 0, set()
+        return 0, set(), {}
     
     # Find all Markdown and PDF files recursively
     md_files = set(docs_folder.rglob("*.md"))
     pdf_files = set(docs_folder.rglob("*.pdf"))
     all_files = md_files | pdf_files
     
-    return len(all_files), all_files
+    # Get modification times for all files
+    file_mtimes = {}
+    for file_path in all_files:
+        try:
+            file_mtimes[str(file_path)] = file_path.stat().st_mtime
+        except (OSError, ValueError) as e:
+            logger.warning(f"Could not get mtime for {file_path}: {e}")
+    
+    return len(all_files), all_files, file_mtimes
 
 
 def _check_documents_changed(docs_folder: Optional[Path] = None) -> bool:
     """Check if documents in folder have changed since last indexing.
+    
+    Checks for:
+    - New files
+    - Deleted files
+    - Updated files (by modification time)
     
     Args:
         docs_folder: Optional override for docs folder
@@ -64,20 +78,27 @@ def _check_documents_changed(docs_folder: Optional[Path] = None) -> bool:
     Returns:
         True if documents have changed, False otherwise
     """
-    global _last_indexed_file_count, _last_indexed_file_hashes
+    global _last_indexed_file_count, _last_indexed_file_hashes, _last_indexed_file_mtimes
     
-    current_count, current_files = _get_document_files_info(docs_folder)
+    current_count, current_files, current_mtimes = _get_document_files_info(docs_folder)
+    current_paths = {str(f) for f in current_files}
     
     # If file count changed, definitely changed
     if current_count != _last_indexed_file_count:
         logger.info(f"Document count changed: {_last_indexed_file_count} -> {current_count}")
         return True
     
-    # Check if any files are new (by path comparison)
-    current_paths = {str(f) for f in current_files}
+    # Check if any files are new or removed (by path comparison)
     if current_paths != _last_indexed_file_hashes:
         logger.info("New or removed documents detected")
         return True
+    
+    # Check if any existing files have been modified (by mtime comparison)
+    for file_path, current_mtime in current_mtimes.items():
+        if file_path in _last_indexed_file_mtimes:
+            if current_mtime != _last_indexed_file_mtimes[file_path]:
+                logger.info(f"File modified detected: {file_path}")
+                return True
     
     return False
 
@@ -88,11 +109,12 @@ def _update_indexed_files_info(docs_folder: Optional[Path] = None) -> None:
     Args:
         docs_folder: Optional override for docs folder
     """
-    global _last_indexed_file_count, _last_indexed_file_hashes
+    global _last_indexed_file_count, _last_indexed_file_hashes, _last_indexed_file_mtimes
     
-    current_count, current_files = _get_document_files_info(docs_folder)
+    current_count, current_files, current_mtimes = _get_document_files_info(docs_folder)
     _last_indexed_file_count = current_count
     _last_indexed_file_hashes = {str(f) for f in current_files}
+    _last_indexed_file_mtimes = current_mtimes.copy()
 
 
 def _ensure_initialized(auto_index: bool = True) -> Tuple[ChromaVectorStore, EmbeddingModel]:
@@ -222,25 +244,95 @@ def refresh_index() -> Dict[str, str]:
         logger.info("Documents changed, performing incremental index update...")
         
         # Get current indexed files from vector store
-        existing_files = set()
+        # Note: source_file in index is sanitized (e.g., "subdir_file.md"), not full path
+        existing_source_files = set()
+        existing_source_to_path = {}  # Map source_file -> original file path
         try:
             existing_results = vs.collection.get()
             if existing_results.get("metadatas"):
                 for metadata in existing_results["metadatas"]:
                     if metadata.get("source_file"):
-                        existing_files.add(metadata["source_file"])
+                        source_file = metadata["source_file"]
+                        existing_source_files.add(source_file)
+                        # Try to reconstruct original path from source_file
+                        # This is approximate - we'll use filesystem comparison for accuracy
         except Exception as e:
             logger.warning(f"Could not get existing files from index: {e}")
         
         # Get current files from filesystem (without loading all chunks)
-        _, current_files = _get_document_files_info()
+        _, current_files, current_mtimes = _get_document_files_info()
         current_file_paths = {str(f) for f in current_files}
         
-        # Find new files (files not in existing index)
-        new_files = current_file_paths - existing_files
+        # Build mapping: filesystem path -> sanitized source_file name
+        from .security import safe_filename
+        docs_folder = settings.DOCS_ROOT
+        path_to_source_file = {}
+        source_file_to_path = {}
         
-        # Find deleted files (files in index but not in filesystem)
-        deleted_files = existing_files - current_file_paths
+        for file_path in current_files:
+            file_path_str = str(file_path)
+            try:
+                rel_path = file_path.relative_to(docs_folder)
+                source_file = safe_filename(str(rel_path).replace("/", "_"))
+            except ValueError:
+                source_file = safe_filename(file_path.name)
+            path_to_source_file[file_path_str] = source_file
+            source_file_to_path[source_file] = file_path_str
+        
+        # Find new files (files whose source_file is not in existing index)
+        new_files = set()
+        for file_path_str in current_file_paths:
+            source_file = path_to_source_file[file_path_str]
+            if source_file not in existing_source_files:
+                new_files.add(file_path_str)
+        
+        # Find deleted files (source_files in index but not in filesystem)
+        deleted_source_files = existing_source_files - set(source_file_to_path.keys())
+        
+        # Find updated files (files that exist in both but have different mtime)
+        updated_files = set()
+        for file_path_str in current_file_paths:
+            source_file = path_to_source_file[file_path_str]
+            if source_file in existing_source_files:
+                # File exists in index, check if it's been modified
+                if file_path_str in _last_indexed_file_mtimes:
+                    if current_mtimes.get(file_path_str, 0) != _last_indexed_file_mtimes[file_path_str]:
+                        updated_files.add(file_path_str)
+                        logger.info(f"File updated detected: {file_path_str}")
+        
+        # Remove chunks from deleted files
+        if deleted_source_files:
+            logger.info(f"Removing {len(deleted_source_files)} deleted file(s) from index...")
+            for deleted_source_file in deleted_source_files:
+                try:
+                    # Get all chunk IDs for this source_file
+                    results = vs.collection.get(
+                        where={"source_file": deleted_source_file}
+                    )
+                    if results.get("ids"):
+                        vs.collection.delete(ids=results["ids"])
+                        logger.info(f"Removed {len(results['ids'])} chunks from deleted file: {deleted_source_file}")
+                except Exception as e:
+                    logger.warning(f"Error removing chunks for {deleted_source_file}: {e}")
+        
+        # Treat updated files as deleted first (remove old chunks), then as new (re-index)
+        if updated_files:
+            logger.info(f"Found {len(updated_files)} updated file(s), removing old chunks and re-indexing...")
+            for updated_file_path in updated_files:
+                source_file = path_to_source_file[updated_file_path]
+                try:
+                    # Remove old chunks for this file
+                    results = vs.collection.get(
+                        where={"source_file": source_file}
+                    )
+                    if results.get("ids"):
+                        vs.collection.delete(ids=results["ids"])
+                        logger.info(f"Removed {len(results['ids'])} old chunks from updated file: {source_file}")
+                except Exception as e:
+                    logger.warning(f"Error removing old chunks for {updated_file_path}: {e}")
+            
+            # Add updated files to new_files so they get re-indexed
+            new_files.update(updated_files)
         
         # Remove chunks from deleted files
         if deleted_files:
