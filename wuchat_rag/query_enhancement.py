@@ -77,43 +77,57 @@ def expand_abbreviations(query: str) -> str:
 
 
 def expand_query_with_synonyms(query: str) -> str:
-    """Expand query with synonyms and related terms.
+    """Expand query with abbreviations for BM25 keyword search.
+    
+    Only expands abbreviations to help keyword matching:
+    - "MS" -> "Master's" or "M.S" or "Master of Science"
+    - "MBA" -> "Master of Business Administration"
+    - "PhD" -> "Ph.D" or "Doctor of Philosophy"
+    - etc.
+    
+    Does NOT add synonyms like "degree" to "program" queries, as programs
+    can be certification programs, training programs, etc., not just degrees.
+    
+    This creates a semantically meaningful query for BM25 keyword search.
+    For semantic search, the original query is used (embeddings understand synonyms).
     
     Args:
         query: Original query string
         
     Returns:
-        Expanded query string with synonyms and abbreviations expanded
+        Query with abbreviations expanded for keyword matching
     """
-    # First expand abbreviations
-    query = expand_abbreviations(query)
+    # Expand abbreviations - this helps BM25 match documents that use
+    # different forms of the same abbreviation
+    expanded_query = expand_abbreviations(query)
     
-    # Then expand synonyms
-    synonym_map = {
-        'offering': ['offering', 'offers', 'has', 'provides', 'available'],
-        'degree': ['degree', 'program', 'programs'],
-        'program': ['program', 'programs', 'degree', 'degrees'],
+    # Also add common variations of abbreviations for better keyword matching
+    # This helps when documents use "Master's" but query says "MS"
+    abbreviation_variations = {
+        r'\bMaster of Science\b': 'Master of Science Master\'s M.S',
+        r'\bMaster of Business Administration\b': 'Master of Business Administration MBA M.B.A',
+        r'\bMaster of Arts\b': 'Master of Arts M.A',
+        r'\bBachelor of Science\b': 'Bachelor of Science B.S',
+        r'\bBachelor of Arts\b': 'Bachelor of Arts B.A',
+        r'\bDoctor of Philosophy\b': 'Doctor of Philosophy Ph.D PhD',
     }
     
-    # Extract key terms
-    query_lower = query.lower()
-    expanded_terms = []
-    seen_terms = set()
+    for pattern, variations in abbreviation_variations.items():
+        if re.search(pattern, expanded_query, flags=re.IGNORECASE):
+            # Add variations after the full form
+            expanded_query = re.sub(
+                pattern,
+                lambda m: f"{m.group(0)} {variations}",
+                expanded_query,
+                flags=re.IGNORECASE,
+                count=1
+            )
+            break  # Only expand first match to avoid duplication
     
-    for key, synonyms in synonym_map.items():
-        if key in query_lower:
-            for syn in synonyms:
-                if syn not in seen_terms:
-                    expanded_terms.append(syn)
-                    seen_terms.add(syn)
+    if expanded_query != query:
+        logger.debug(f"Abbreviation expansion for BM25: {query} -> {expanded_query[:100]}")
     
-    # If we found expansions, add them
-    if expanded_terms:
-        expanded_query = f"{query} {' '.join(expanded_terms)}"
-        logger.debug(f"Synonym expansion: {query} -> {expanded_query[:100]}")
-        return expanded_query
-    
-    return query
+    return expanded_query
 
 
 def normalize_query(query: str) -> str:

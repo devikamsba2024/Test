@@ -19,7 +19,7 @@ from .security import (
     sanitize_for_logging
 )
 from .query_enhancement import enhance_query_for_retrieval, create_query_variations
-from .query_rewriting import rewrite_query_with_llm
+from .query_rewriting import rewrite_query_with_llm, generate_paraphrased_queries
 from .reranking import (
     rerank_with_reciprocal_rank_fusion,
     rerank_with_keyword_boost,
@@ -129,16 +129,31 @@ class RAGPipeline:
                 use_rewriting=settings.USE_QUERY_REWRITING
             )
         
-        # Enhance query for better retrieval
-        enhanced_query = enhance_query_for_retrieval(
-            rewritten_query if settings.USE_QUERY_REWRITING else sanitized_query,
+        # Prepare queries for retrieval
+        # Strategy: Multiple semantic queries (paraphrased) + Enhanced BM25 query
+        
+        # For semantic search: Generate 2-3 paraphrased queries with different word usage
+        # This improves recall by catching chunks with different terminology
+        if settings.USE_QUERY_REWRITING:
+            semantic_queries = generate_paraphrased_queries(
+                rewritten_query if rewritten_query != sanitized_query else sanitized_query,
+                llm_client=self.llm_client,
+                num_variations=3
+            )
+        else:
+            semantic_queries = [sanitized_query]
+        
+        # For BM25 keyword search: Use enhanced query with smart synonym expansion
+        # If user says "degree", add "programs" (and vice versa)
+        bm25_query = enhance_query_for_retrieval(
+            semantic_queries[0],  # Use first semantic query as base
             use_expansion=settings.USE_QUERY_EXPANSION
-        )
+        ) if settings.USE_QUERY_EXPANSION else semantic_queries[0]
         
         logger.debug(f"Query processing: {sanitize_for_logging(sanitized_query)}")
-        if rewritten_query != sanitized_query:
-            logger.debug(f"Rewritten query: {sanitize_for_logging(rewritten_query)}")
-        logger.debug(f"Enhanced query: {sanitize_for_logging(enhanced_query)}")
+        logger.debug(f"Semantic queries ({len(semantic_queries)}): {[sanitize_for_logging(q) for q in semantic_queries]}")
+        if bm25_query != semantic_queries[0]:
+            logger.debug(f"BM25 query (with synonyms): {sanitize_for_logging(bm25_query)}")
         
         # Detect list queries to adjust retrieval strategy
         query_lower = sanitized_query.lower()
@@ -147,45 +162,34 @@ class RAGPipeline:
         # For list queries, retrieve more chunks to ensure we have enough from list documents
         retrieval_k = settings.MAX_RETRIEVED_CHUNKS * 3 if is_list_query else settings.MAX_RETRIEVED_CHUNKS * 2
         
-        # Multiple retrieval strategies for better recall
+        # Strategy: Multiple semantic queries + BM25 with enhanced query
         retrieval_results = []
         
-        # Strategy 1: Enhanced query with BM25 hybrid search
-        query_embedding_enhanced = self.embedding_model.embed([enhanced_query])[0]
-        retrieved_enhanced = self.vector_store.retrieve(
-            query_embedding=query_embedding_enhanced,
-            k=retrieval_k,  # Retrieve more for list queries
-            score_threshold=settings.RETRIEVAL_SCORE_THRESHOLD,
-            query_text=enhanced_query,
-            use_bm25=settings.USE_HYBRID_SEARCH
-        )
-        if retrieved_enhanced:
-            retrieval_results.append(retrieved_enhanced)
-        
-        # Strategy 2: Rewritten query (if different from enhanced)
-        if rewritten_query != enhanced_query and settings.USE_QUERY_REWRITING:
-            query_embedding_rewritten = self.embedding_model.embed([rewritten_query])[0]
-            retrieved_rewritten = self.vector_store.retrieve(
-                query_embedding=query_embedding_rewritten,
+        # Retrieve with each paraphrased semantic query
+        for semantic_query in semantic_queries:
+            query_embedding = self.embedding_model.embed([semantic_query])[0]
+            retrieved = self.vector_store.retrieve(
+                query_embedding=query_embedding,  # Clean paraphrased query for semantic search
                 k=retrieval_k,
                 score_threshold=settings.RETRIEVAL_SCORE_THRESHOLD,
-                query_text=rewritten_query,
+                query_text=bm25_query,  # Enhanced query for BM25 keyword search (same for all)
                 use_bm25=settings.USE_HYBRID_SEARCH
             )
-            if retrieved_rewritten:
-                retrieval_results.append(retrieved_rewritten)
+            if retrieved:
+                retrieval_results.append(retrieved)
         
-        # Strategy 3: Original query (fallback)
-        query_embedding_original = self.embedding_model.embed([sanitized_query])[0]
-        retrieved_original = self.vector_store.retrieve(
-            query_embedding=query_embedding_original,
-            k=retrieval_k,
-            score_threshold=settings.RETRIEVAL_SCORE_THRESHOLD,
-            query_text=sanitized_query,
-            use_bm25=settings.USE_HYBRID_SEARCH
-        )
-        if retrieved_original:
-            retrieval_results.append(retrieved_original)
+        # If no results from paraphrased queries, try original as fallback
+        if not retrieval_results:
+            query_embedding_original = self.embedding_model.embed([sanitized_query])[0]
+            retrieved_original = self.vector_store.retrieve(
+                query_embedding=query_embedding_original,
+                k=retrieval_k,
+                score_threshold=settings.RETRIEVAL_SCORE_THRESHOLD,
+                query_text=bm25_query,
+                use_bm25=settings.USE_HYBRID_SEARCH
+            )
+            if retrieved_original:
+                retrieval_results.append(retrieved_original)
         
         # Combine and rerank results
         if not retrieval_results:
