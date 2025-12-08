@@ -103,6 +103,37 @@ Documents are loaded file-by-file with type-specific processing:
    - Preserves list structure
    - Merges multi-line list items
 
+**What is "Regex-Based Processing"?**
+
+Regex (Regular Expressions) are pattern-matching strings that find and manipulate text based on specific patterns. The markdown processing uses regex for:
+- **Selective processing:** Only processes specific markdown elements that need modification
+- **Lightweight approach:** Avoids full markdown parsers which are heavier and might over-process
+- **Preserves structure:** Keeps markdown syntax intact while cleaning unwanted elements
+
+**How Regex is Used:**
+
+1. **Pattern Matching:** Uses regex patterns to find specific markdown syntax
+   - Example: `r'\[([^\]]+)\]\([^\)]+\)'` finds markdown links `[text](url)`
+   - Example: `r'\*\*Source:\*\*\s*(https?://[^\s\)]+)'` finds Source URLs
+
+2. **Text Replacement:** Uses `re.sub()` to replace matched patterns
+   - Example: `re.sub(r'\[([^\]]+)\]\([^\)]+\)', r'\1', text)` removes link URLs but keeps the text
+
+3. **Why Regex for Markdown?**
+   - **Preserves structure:** Keeps markdown syntax (headings, bold, lists) intact
+   - **Selective cleaning:** Only removes what's needed (links, images, horizontal rules)
+   - **Lightweight:** No need for full markdown parser libraries
+   - **LLM-friendly:** Maintains markdown formatting that LLMs understand well
+
+**Specific Regex Patterns Used:**
+
+- **Links:** `r'\[([^\]]+)\]\([^\)]+\)'` → Converts `[text](url)` to `text`
+- **Images:** `r'!\[([^\]]*)\]\([^\)]+\)'` → Converts `![alt](url)` to `alt`
+- **Source URL:** `r'\*\*Source:\*\*\s*(https?://[^\s\)]+)'` → Extracts source URL
+- **Horizontal rules:** `r'^---+$'` → Removes `---` lines
+- **Multi-line lists:** `r'([A-Za-z][A-Za-z ]+?):\n\s*([—–-]\s+[^\n]+)'` → Merges program listings
+- **URLs:** `r'https?://[^\s\)]+'` → Removes all URLs (except Source URL)
+
 **Key Function:**
 - `clean_markdown_text()` (lines 37-150)
 - Uses regex-based processing (no HTML conversion)
