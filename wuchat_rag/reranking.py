@@ -43,25 +43,21 @@ def rerank_with_reciprocal_rank_fusion(
     
     # Calculate RRF scores for each chunk across all result sets
     for results in results_sets:
-        for rank, (chunk, _) in enumerate(results, start=1):
+        for rank, (chunk, score) in enumerate(results, start=1):
             chunk_id = f"{chunk.source_file}_{chunk.chunk_index}"
             
             if chunk_id not in chunk_scores:
                 chunk_scores[chunk_id] = {
                     'chunk': chunk,
                     'rrf_score': 0.0,
-                    'best_similarity': 0.0
+                    'best_similarity': score  # Initialize with first score
                 }
             
             # Add RRF contribution
             chunk_scores[chunk_id]['rrf_score'] += 1.0 / (k + rank)
-            # Keep track of best similarity score
-            for orig_chunk, orig_score in results:
-                if (orig_chunk.source_file == chunk.source_file and 
-                    orig_chunk.chunk_index == chunk.chunk_index):
-                    if orig_score > chunk_scores[chunk_id]['best_similarity']:
-                        chunk_scores[chunk_id]['best_similarity'] = orig_score
-                    break
+            # Update best similarity if this score is higher
+            if score > chunk_scores[chunk_id]['best_similarity']:
+                chunk_scores[chunk_id]['best_similarity'] = score
     
     # Convert to list and sort by RRF score
     reranked = [
@@ -164,7 +160,8 @@ def extract_keywords_from_query(query: str) -> List[str]:
 def rerank_with_best_method(
     query: str,
     chunks: List[Tuple[DocumentChunk, float]],
-    query_keywords: Optional[List[str]] = None
+    query_keywords: Optional[List[str]] = None,
+    top_k: Optional[int] = None
 ) -> List[Tuple[DocumentChunk, float]]:
     """Rerank chunks using the best available method.
     
@@ -186,7 +183,9 @@ def rerank_with_best_method(
     if settings.USE_RERANKER_MODEL and _RERANKER_AVAILABLE:
         if is_reranker_available():
             logger.debug("Using reranker model for semantic reranking")
-            return rerank_with_model(query, chunks)
+            # Use provided top_k or default from settings
+            reranker_top_k = top_k if top_k is not None else settings.RERANKER_TOP_K
+            return rerank_with_model(query, chunks, top_k=reranker_top_k)
         else:
             logger.debug("Reranker model not available, using algorithmic reranking")
     

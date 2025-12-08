@@ -243,12 +243,16 @@ class RAGPipeline:
         # Semantic reranking with model (or keyword boost fallback)
         if settings.USE_RERANKING and retrieved:
             # Use reranker model if available, otherwise keyword boost
+            # Dynamically set reranker top K based on available chunks
+            # This ensures we rerank all chunks, not just a fixed number
+            reranker_top_k = min(settings.RERANKER_TOP_K, len(retrieved))
             retrieved = rerank_with_best_method(
                 query=sanitized_query,
                 chunks=retrieved,
-                query_keywords=keywords
+                query_keywords=keywords,
+                top_k=reranker_top_k
             )
-            logger.debug(f"Semantic reranking applied (model or keyword boost)")
+            logger.debug(f"Semantic reranking applied (model or keyword boost) - reranked {reranker_top_k} chunks")
         
         # Ensure document diversity for list queries
         # For queries asking for lists, ensure we get chunks from list-heavy documents

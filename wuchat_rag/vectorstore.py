@@ -361,7 +361,8 @@ class ChromaVectorStore:
                 bm25_results = precomputed_bm25_results
             else:
                 # Compute BM25 results (fallback if not pre-computed)
-                bm25_results = self._bm25_search(query_text, k=k * 2)
+                # Use k (not k * 2) to reduce over-retrieval
+                bm25_results = self._bm25_search(query_text, k=k)
             
             # Normalize BM25 scores to 0-1 range and add chunk data to chunk_data
             if bm25_results:
