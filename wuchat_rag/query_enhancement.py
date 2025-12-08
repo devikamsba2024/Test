@@ -11,23 +11,88 @@ from typing import List, Set
 logger = logging.getLogger(__name__)
 
 
-def expand_query_with_synonyms(query: str) -> str:
-    """Expand query with synonyms and related terms.
+def expand_abbreviations(query: str) -> str:
+    """Expand common academic abbreviations in the query.
     
-    Note: This is a lightweight expansion. For comprehensive expansion
-    including abbreviation handling (MS -> Master of Science), use LLM query rewriting.
+    Handles abbreviations like MS, MSBA, MBA, etc. and expands them to full forms.
+    For compound abbreviations like "MS Business Analytics" or "MSBA", expands appropriately.
     
     Args:
         query: Original query string
         
     Returns:
-        Expanded query string with synonyms added
+        Query with abbreviations expanded
     """
-    # Lightweight synonym expansion only
-    # Abbreviation expansion (MS, Master's -> Master of Science) is handled by LLM
+    expanded_query = query
+    
+    # Handle compound abbreviations first (e.g., MSBA, MS Business Analytics)
+    # MSBA or M.S.B.A. -> Master of Science in Business Analytics
+    expanded_query = re.sub(r'\bMSBA\b', 'Master of Science in Business Analytics', expanded_query, flags=re.IGNORECASE)
+    expanded_query = re.sub(r'\bM\.S\.B\.A\.\b', 'Master of Science in Business Analytics', expanded_query, flags=re.IGNORECASE)
+    
+    # MS + field name pattern (e.g., "MS Business Analytics" -> "Master of Science in Business Analytics")
+    # This handles cases like "MS Business Analytics", "MS Data Science", etc.
+    def expand_ms_with_field(match):
+        field = match.group(1).strip()  # Remove trailing whitespace
+        return f'Master of Science in {field}'
+    
+    # Match MS or M.S. followed by capitalized field name (can have spaces)
+    # Pattern: MS + space + (Capital letter followed by letters/spaces, ending at word boundary or punctuation)
+    expanded_query = re.sub(r'\bMS\s+([A-Z][a-zA-Z\s]+?)(?=\s|$|,|\.|in|programs|courses)', expand_ms_with_field, expanded_query, flags=re.IGNORECASE)
+    expanded_query = re.sub(r'\bM\.S\.\s+([A-Z][a-zA-Z\s]+?)(?=\s|$|,|\.|in|programs|courses)', expand_ms_with_field, expanded_query, flags=re.IGNORECASE)
+    
+    # Simple abbreviation expansion map
+    # Use word boundaries to avoid partial matches
+    abbreviation_map = {
+        r'\bMS\b': 'Master of Science',
+        r'\bM\.S\.\b': 'Master of Science',
+        r'\bM\.S\b': 'Master of Science',
+        r'\bMasters\b': 'Master of Science',
+        r"\bMaster's\b": 'Master of Science',
+        r"\bmaster's\b": 'Master of Science',
+        r'\bMBA\b': 'Master of Business Administration',
+        r'\bM\.B\.A\.\b': 'Master of Business Administration',
+        r'\bPhD\b': 'Doctor of Philosophy',
+        r'\bPh\.D\.\b': 'Doctor of Philosophy',
+        r'\bPh\.D\b': 'Doctor of Philosophy',
+        r'\bBS\b': 'Bachelor of Science',
+        r'\bB\.S\.\b': 'Bachelor of Science',
+        r'\bB\.S\b': 'Bachelor of Science',
+        r'\bBA\b': 'Bachelor of Arts',
+        r'\bB\.A\.\b': 'Bachelor of Arts',
+        r'\bB\.A\b': 'Bachelor of Arts',
+        r'\bMA\b': 'Master of Arts',
+        r'\bM\.A\.\b': 'Master of Arts',
+        r'\bM\.A\b': 'Master of Arts',
+    }
+    
+    for abbrev, full_form in abbreviation_map.items():
+        # Replace abbreviation with full form, case-insensitive
+        expanded_query = re.sub(abbrev, full_form, expanded_query, flags=re.IGNORECASE)
+    
+    if expanded_query != query:
+        logger.debug(f"Abbreviation expansion: {query} -> {expanded_query}")
+    
+    return expanded_query
+
+
+def expand_query_with_synonyms(query: str) -> str:
+    """Expand query with synonyms and related terms.
+    
+    Args:
+        query: Original query string
+        
+    Returns:
+        Expanded query string with synonyms and abbreviations expanded
+    """
+    # First expand abbreviations
+    query = expand_abbreviations(query)
+    
+    # Then expand synonyms
     synonym_map = {
         'offering': ['offering', 'offers', 'has', 'provides', 'available'],
         'degree': ['degree', 'program', 'programs'],
+        'program': ['program', 'programs', 'degree', 'degrees'],
     }
     
     # Extract key terms
@@ -45,7 +110,7 @@ def expand_query_with_synonyms(query: str) -> str:
     # If we found expansions, add them
     if expanded_terms:
         expanded_query = f"{query} {' '.join(expanded_terms)}"
-        logger.debug(f"Expanded query: {query} -> {expanded_query[:100]}")
+        logger.debug(f"Synonym expansion: {query} -> {expanded_query[:100]}")
         return expanded_query
     
     return query
@@ -119,7 +184,7 @@ def enhance_query_for_retrieval(query: str, use_expansion: bool = True) -> str:
     
     Args:
         query: Original query string
-        use_expansion: Whether to use synonym expansion
+        use_expansion: Whether to use synonym and abbreviation expansion
         
     Returns:
         Enhanced query string
@@ -127,11 +192,15 @@ def enhance_query_for_retrieval(query: str, use_expansion: bool = True) -> str:
     enhanced = query
     
     if use_expansion:
-        # Normalize first
+        # First expand abbreviations (always do this if expansion is enabled)
+        enhanced = expand_abbreviations(enhanced)
+        # Normalize
         enhanced = normalize_query(enhanced)
         # Then expand with synonyms
         enhanced = expand_query_with_synonyms(enhanced)
     else:
+        # Even without expansion, expand abbreviations (they're important)
+        enhanced = expand_abbreviations(enhanced)
         enhanced = normalize_query(enhanced)
     
     logger.debug(f"Query enhancement: {query[:50]}... -> {enhanced[:100]}...")
