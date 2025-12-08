@@ -418,9 +418,25 @@ def refresh_index() -> Dict[str, str]:
         _rag_pipeline = None
         
         count = vs.count()
+        
+        # Build summary message
+        summary_parts = []
+        if new_files:
+            summary_parts.append(f"{len(new_files)} new file(s)")
+        if deleted_source_files:
+            summary_parts.append(f"{len(deleted_source_files)} deleted file(s)")
+        if updated_files:
+            summary_parts.append(f"{len(updated_files)} updated file(s)")
+        
+        if summary_parts:
+            summary = ", ".join(summary_parts)
+            message = f"Index refreshed: {summary}. Total chunks: {count}"
+        else:
+            message = f"Index refreshed. Total chunks: {count}"
+        
         return {
             "status": "success",
-            "message": f"Index refreshed: {len(new_files)} new file(s), {len(deleted_files)} deleted file(s). Total chunks: {count}"
+            "message": message
         }
     
     except Exception as e:
