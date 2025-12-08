@@ -334,21 +334,6 @@ def refresh_index() -> Dict[str, str]:
             # Add updated files to new_files so they get re-indexed
             new_files.update(updated_files)
         
-        # Remove chunks from deleted files
-        if deleted_files:
-            logger.info(f"Removing {len(deleted_files)} deleted file(s) from index...")
-            for deleted_file in deleted_files:
-                try:
-                    # Get all chunk IDs for this file
-                    results = vs.collection.get(
-                        where={"source_file": deleted_file}
-                    )
-                    if results.get("ids"):
-                        vs.collection.delete(ids=results["ids"])
-                        logger.info(f"Removed {len(results['ids'])} chunks from deleted file: {deleted_file}")
-                except Exception as e:
-                    logger.warning(f"Error removing chunks for {deleted_file}: {e}")
-        
         # Process new files incrementally (file by file to avoid memory issues)
         if new_files:
             logger.info(f"Processing {len(new_files)} new file(s) incrementally...")
