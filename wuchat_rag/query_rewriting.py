@@ -37,7 +37,7 @@ def rewrite_query_with_llm(
     try:
         llm = llm_client or get_llm_client()
         
-        rewrite_prompt = f"""Rewrite the following question into a search query optimized for finding information in academic documents about degree programs, courses, and university information.
+        rewrite_prompt = f"""Rewrite the following question into a search query optimized for finding information in academic documents about degree programs, courses, university administration, faculty, and general university information.
 
 IMPORTANT: In this context, "WSU" refers to Wichita State University.
 
@@ -55,7 +55,10 @@ Instructions:
 - For list questions (e.g., "what are some programs", "what programs are offered"), keep the query general and focused on the subject area:
   * "what are some business programs" -> "business programs" or "business degree programs"
   * "what are the courses in MS Business Analytics" -> "Master of Science in Business Analytics courses" or "Business Analytics Master of Science courses"
-- Preserve important keywords: program names, degree types, subject areas, course names
+- For questions about people, roles, or administration (e.g., "who is", "what is the name of"), simplify to focus on the key terms:
+  * "who is the provost of WSU" -> "provost WSU" or "WSU provost" or "Wichita State University provost"
+  * "who is the dean" -> "dean" (add field if specified, e.g., "business dean")
+- Preserve important keywords: program names, degree types, subject areas, course names, roles, titles, names
 - Add synonyms for academic terms: "offering" -> "offers", "has", "provides", "available"
 - Keep the query concise and focused on the core information being sought
 - Maintain the original intent while making it more searchable
