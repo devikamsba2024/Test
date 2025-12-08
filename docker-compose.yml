@@ -53,6 +53,9 @@ services:
       - ${DOCS_HOST_PATH:-~/Documents/wuchat_docs}:/app/data:ro
       # Persist Chroma database between container restarts
       - chroma_db_data:/app/chroma_db
+      # Persist Hugging Face model cache (reranker, embedding models)
+      # This prevents re-downloading models when container is recreated
+      - huggingface_cache:/root/.cache/huggingface
     
     restart: unless-stopped
     
@@ -65,5 +68,7 @@ services:
 
 volumes:
   chroma_db_data:
+    driver: local
+  huggingface_cache:
     driver: local
 

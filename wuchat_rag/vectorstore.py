@@ -475,7 +475,14 @@ def build_index(
         logger.info("Force rebuild requested, clearing existing index")
         vector_store.clear()
     
-    # Load documents
+    # Check if index already exists and has data
+    existing_count = vector_store.count()
+    if existing_count > 0 and not force_rebuild:
+        logger.info(f"Index already exists with {existing_count} chunks, skipping rebuild. Use force_rebuild=True to rebuild")
+        return vector_store, embedding_model
+    
+    # Only load documents and build index if index is empty or force rebuild
+    logger.info("Index is empty or force rebuild requested, building index...")
     chunks = load_documents_from_folder(docs_folder)
     
     if not chunks:
@@ -488,11 +495,8 @@ def build_index(
     embeddings = embedding_model.embed(texts)
     
     # Add to vector store
-    if force_rebuild or vector_store.count() == 0:
-        vector_store.add_chunks(chunks, embeddings)
-        logger.info("Index build complete")
-    else:
-        logger.info("Index already exists, skipping rebuild. Use force_rebuild=True to rebuild")
+    vector_store.add_chunks(chunks, embeddings)
+    logger.info(f"Index build complete with {len(chunks)} chunks")
     
     return vector_store, embedding_model
 

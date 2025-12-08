@@ -22,6 +22,7 @@ from wuchat_rag.api import (
     answer_question,
     get_index_status
 )
+from wuchat_rag.config import settings
 
 # Configure logging - respect config settings
 # Read environment variable directly first to ensure we get it
@@ -124,7 +125,7 @@ app = FastAPI(
 
 @app.on_event("startup")
 async def startup_event():
-    """Ensure logging is configured correctly on startup."""
+    """Initialize application on startup - pre-load models and build index."""
     # Re-apply log level configuration after uvicorn starts
     ensure_debug_logging()
     
@@ -137,6 +138,44 @@ async def startup_event():
     logger.info(f"Startup: Log level is {logging.getLevelName(logging.root.level)} (value: {logging.root.level})")
     logger.debug(f"Startup: Environment WUCHAT_LOG_LEVEL={os.getenv('WUCHAT_LOG_LEVEL', 'NOT SET')}")
     logger.debug(f"Startup: Effective log level={effective_log_level}")
+    
+    # Pre-initialize models and index in background to avoid first-request delay
+    logger.info("=" * 60)
+    logger.info("Pre-initializing models and index (this may take a few minutes on first run)...")
+    logger.info("=" * 60)
+    
+    try:
+        # Pre-load embedding model and reranker model
+        from wuchat_rag.api import get_rag_pipeline
+        from wuchat_rag.reranker_model import is_reranker_available
+        
+        # Initialize vector store and embedding model (downloads embedding model if needed)
+        # This also builds the index if documents exist
+        logger.info("Loading embedding model and building index...")
+        pipeline = get_rag_pipeline()  # This triggers initialization
+        logger.info("✓ Embedding model loaded and index ready")
+        
+        # Pre-load reranker model if enabled (downloads if needed)
+        if settings.USE_RERANKER_MODEL:
+            logger.info("Pre-loading reranker model (this may take a few minutes on first download)...")
+            try:
+                is_available = is_reranker_available()
+                if is_available:
+                    logger.info("✓ Reranker model loaded and ready")
+                else:
+                    logger.warning("Reranker model not available, will use algorithmic reranking")
+            except Exception as e:
+                logger.warning(f"Could not pre-load reranker model: {e}. Will load on first use.")
+        else:
+            logger.info("Reranker model disabled, skipping pre-load")
+        
+        logger.info("=" * 60)
+        logger.info("✓ Startup initialization complete - API is ready to serve requests")
+        logger.info("=" * 60)
+        
+    except Exception as e:
+        logger.error(f"Error during startup initialization: {e}", exc_info=True)
+        logger.warning("Application will continue, but first request may be slow")
 
 # Add logging middleware
 app.add_middleware(LoggingMiddleware)
