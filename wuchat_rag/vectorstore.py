@@ -89,11 +89,13 @@ class EmbeddingModel:
             )
             raise
     
-    def embed(self, texts: List[str]) -> List[List[float]]:
-        """Generate embeddings for a list of texts.
+    def embed(self, texts: List[str], batch_size: int = 32) -> List[List[float]]:
+        """Generate embeddings for a list of texts with batching for memory efficiency.
         
         Args:
             texts: List of text strings to embed
+            batch_size: Number of texts to process in each batch (default: 32)
+                       Reduce if running out of memory, increase for faster processing
             
         Returns:
             List of embedding vectors (each is a list of floats)
@@ -101,9 +103,27 @@ class EmbeddingModel:
         if not texts:
             return []
         
-        embeddings = self.model.encode(texts, show_progress_bar=False)
-        # Convert numpy array to list of lists
-        return [emb.tolist() for emb in embeddings]
+        # Process in batches to avoid memory issues with large document sets
+        all_embeddings = []
+        total_batches = (len(texts) + batch_size - 1) // batch_size
+        
+        logger.info(f"Generating embeddings for {len(texts)} texts in {total_batches} batches (batch_size={batch_size})")
+        
+        for i in range(0, len(texts), batch_size):
+            batch = texts[i:i + batch_size]
+            batch_num = (i // batch_size) + 1
+            logger.debug(f"Processing embedding batch {batch_num}/{total_batches} ({len(batch)} texts)")
+            
+            try:
+                batch_embeddings = self.model.encode(batch, show_progress_bar=False)
+                # Convert numpy array to list of lists
+                all_embeddings.extend([emb.tolist() for emb in batch_embeddings])
+            except Exception as e:
+                logger.error(f"Error generating embeddings for batch {batch_num}: {e}")
+                raise
+        
+        logger.info(f"✓ Generated {len(all_embeddings)} embeddings successfully")
+        return all_embeddings
 
 
 class ChromaVectorStore:
@@ -489,13 +509,24 @@ def build_index(
         logger.warning("No chunks to index")
         return vector_store, embedding_model
     
-    # Generate embeddings
-    logger.info(f"Generating embeddings for {len(chunks)} chunks...")
-    texts = [chunk.text for chunk in chunks]
-    embeddings = embedding_model.embed(texts)
+    # Generate embeddings and add in batches to avoid memory issues
+    logger.info(f"Generating embeddings for {len(chunks)} chunks in batches...")
     
-    # Add to vector store
-    vector_store.add_chunks(chunks, embeddings)
+    # Process in batches to avoid memory issues with large document sets
+    batch_size = 100  # Process 100 chunks at a time
+    embedding_batch_size = 32  # Smaller batch for embeddings
+    total_batches = (len(chunks) + batch_size - 1) // batch_size
+    
+    for i in range(0, len(chunks), batch_size):
+        batch_chunks = chunks[i:i + batch_size]
+        batch_num = (i // batch_size) + 1
+        
+        if batch_num % 10 == 0 or batch_num == total_batches:
+            logger.info(f"Processing batch {batch_num}/{total_batches} ({len(batch_chunks)} chunks)...")
+        
+        texts = [chunk.text for chunk in batch_chunks]
+        embeddings = embedding_model.embed(texts, batch_size=embedding_batch_size)
+        vector_store.add_chunks(batch_chunks, embeddings)
     logger.info(f"Index build complete with {len(chunks)} chunks")
     
     return vector_store, embedding_model

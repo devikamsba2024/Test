@@ -406,18 +406,39 @@ async def status_endpoint():
 async def refresh_endpoint():
     """Refresh the document index (adds new documents if found).
     
+    For large document sets, this runs in background to avoid blocking.
+    The operation processes files incrementally to prevent memory issues.
+    
     Returns:
         IndexResponse with operation status
     """
-    try:
-        result = refresh_index()
-        return IndexResponse(**result)
-    except Exception as e:
-        logger.error(f"Error in refresh endpoint: {e}", exc_info=True)
-        return IndexResponse(
-            status="error",
-            message=f"Failed to refresh index: {str(e)}"
-        )
+    import asyncio
+    import concurrent.futures
+    
+    def refresh_sync():
+        """Run refresh in thread pool to avoid blocking."""
+        try:
+            return refresh_index()
+        except Exception as e:
+            logger.error(f"Error in refresh operation: {e}", exc_info=True)
+            return {
+                "status": "error",
+                "message": f"Failed to refresh index: {str(e)}"
+            }
+    
+    # Run refresh in background thread pool (non-blocking)
+    loop = asyncio.get_event_loop()
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    
+    # Start the refresh operation
+    future = loop.run_in_executor(executor, refresh_sync)
+    
+    # Return immediately with a message that refresh is in progress
+    # For very large document sets, this prevents timeout
+    return IndexResponse(
+        status="processing",
+        message="Index refresh started in background. Check logs for progress. This may take several minutes for large document sets."
+    )
 
 
 @app.post("/api/rebuild", response_model=IndexResponse)

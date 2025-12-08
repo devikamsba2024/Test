@@ -136,14 +136,17 @@ def _ensure_initialized(auto_index: bool = True) -> Tuple[ChromaVectorStore, Emb
 def get_rag_pipeline() -> RAGPipeline:
     """Get or create RAG pipeline instance.
     
+    Note: Auto-indexing is disabled during queries to prevent blocking.
+    Use /api/refresh endpoint to proactively index new documents.
+    
     Returns:
         Initialized RAGPipeline instance
     """
     global _rag_pipeline
     
-    # Always check for changes and auto-index if needed
-    # This will update the vector store if documents changed
-    vs, emb = _ensure_initialized(auto_index=True)
+    # Disable auto-indexing during queries to prevent blocking and memory issues
+    # Users should call /api/refresh endpoint to proactively index new documents
+    vs, emb = _ensure_initialized(auto_index=False)
     
     # Recreate pipeline if it doesn't exist (it will use the updated vector store)
     if _rag_pipeline is None:
@@ -195,46 +198,156 @@ def initialize_index(force_rebuild: bool = False) -> Dict[str, str]:
 def refresh_index() -> Dict[str, str]:
     """Refresh the index if documents have changed.
     
+    Uses incremental indexing for large document sets:
+    - Only processes new or changed documents
+    - Removes chunks from deleted documents
+    - Processes in batches to avoid memory issues
+    
     Returns:
         Dictionary with status message
     """
     try:
-        global _vector_store, _embedding_model
+        global _vector_store, _embedding_model, _rag_pipeline
         
-        vs, emb = _ensure_initialized()
+        vs, emb = _ensure_initialized(auto_index=False)
         
-        # Check if documents changed and auto-index if needed
-        if _check_documents_changed():
-            logger.info("Documents changed, rebuilding index...")
-            chunks = load_documents_from_folder()
-            if chunks:
-                texts = [chunk.text for chunk in chunks]
-                embeddings = emb.embed(texts)
-                vs.clear()
-                vs.add_chunks(chunks, embeddings)
-                _update_indexed_files_info()
-                count = vs.count()
-                return {
-                    "status": "success",
-                    "message": f"Index refreshed with {count} document chunks"
-                }
-            else:
-                vs.clear()
-                _update_indexed_files_info()
-                return {
-                    "status": "success",
-                    "message": "Index cleared (no documents found)"
-                }
-        else:
-            refresh_index_if_needed(vs, emb)
+        # Check if documents changed
+        if not _check_documents_changed():
             count = vs.count()
             return {
                 "status": "success",
-                "message": f"Index refreshed. Current chunks: {count}"
+                "message": f"No changes detected. Current chunks: {count}"
             }
+        
+        logger.info("Documents changed, performing incremental index update...")
+        
+        # Get current indexed files from vector store
+        existing_files = set()
+        try:
+            existing_results = vs.collection.get()
+            if existing_results.get("metadatas"):
+                for metadata in existing_results["metadatas"]:
+                    if metadata.get("source_file"):
+                        existing_files.add(metadata["source_file"])
+        except Exception as e:
+            logger.warning(f"Could not get existing files from index: {e}")
+        
+        # Get current files from filesystem (without loading all chunks)
+        _, current_files = _get_document_files_info()
+        current_file_paths = {str(f) for f in current_files}
+        
+        # Find new files (files not in existing index)
+        new_files = current_file_paths - existing_files
+        
+        # Find deleted files (files in index but not in filesystem)
+        deleted_files = existing_files - current_file_paths
+        
+        # Remove chunks from deleted files
+        if deleted_files:
+            logger.info(f"Removing {len(deleted_files)} deleted file(s) from index...")
+            for deleted_file in deleted_files:
+                try:
+                    # Get all chunk IDs for this file
+                    results = vs.collection.get(
+                        where={"source_file": deleted_file}
+                    )
+                    if results.get("ids"):
+                        vs.collection.delete(ids=results["ids"])
+                        logger.info(f"Removed {len(results['ids'])} chunks from deleted file: {deleted_file}")
+                except Exception as e:
+                    logger.warning(f"Error removing chunks for {deleted_file}: {e}")
+        
+        # Process new files incrementally (file by file to avoid memory issues)
+        if new_files:
+            logger.info(f"Processing {len(new_files)} new file(s) incrementally...")
+            total_chunks_indexed = 0
+            
+            # Import here to avoid circular dependency
+            from .ingest import load_markdown, load_pdf, chunk_text_markdown, chunk_text_pdf
+            from .security import safe_filename
+            
+            docs_folder = settings.DOCS_ROOT
+            
+            for file_path_str in new_files:
+                file_path_obj = Path(file_path_str)
+                try:
+                    # Get relative path for source file name
+                    try:
+                        rel_path = file_path_obj.relative_to(docs_folder)
+                        source_file = safe_filename(str(rel_path).replace("/", "_"))
+                    except ValueError:
+                        source_file = safe_filename(file_path_obj.name)
+                    
+                    chunks = []
+                    
+                    # Load and chunk this file only
+                    if file_path_obj.suffix.lower() == '.md':
+                        text, source_url = load_markdown(file_path_obj)
+                        chunks = chunk_text_markdown(
+                            text=text,
+                            chunk_size=settings.CHUNK_SIZE,
+                            chunk_overlap=settings.CHUNK_OVERLAP,
+                            source_file=source_file,
+                            source_url=source_url
+                        )
+                    elif file_path_obj.suffix.lower() == '.pdf':
+                        text, source_url = load_pdf(file_path_obj)
+                        chunks = chunk_text_pdf(
+                            text=text,
+                            chunk_size=settings.CHUNK_SIZE,
+                            chunk_overlap=settings.CHUNK_OVERLAP,
+                            source_file=source_file
+                        )
+                    else:
+                        logger.warning(f"Skipping unsupported file type: {file_path_str}")
+                        continue
+                    
+                    if not chunks:
+                        continue
+                    
+                    logger.info(f"Processing file: {file_path_obj.name} ({len(chunks)} chunks)...")
+                    
+                    # Process chunks in smaller batches to avoid memory issues
+                    chunk_batch_size = 50  # Smaller batches for very large files
+                    embedding_batch_size = 16  # Even smaller for embeddings
+                    
+                    for i in range(0, len(chunks), chunk_batch_size):
+                        batch_chunks = chunks[i:i + chunk_batch_size]
+                        batch_num = (i // chunk_batch_size) + 1
+                        total_batches = (len(chunks) + chunk_batch_size - 1) // chunk_batch_size
+                        
+                        if batch_num % 10 == 0 or batch_num == total_batches:
+                            logger.info(f"  Batch {batch_num}/{total_batches} ({len(batch_chunks)} chunks)...")
+                        
+                        texts = [chunk.text for chunk in batch_chunks]
+                        embeddings = emb.embed(texts, batch_size=embedding_batch_size)
+                        vs.add_chunks(batch_chunks, embeddings)
+                        total_chunks_indexed += len(batch_chunks)
+                    
+                    logger.info(f"  ✓ Indexed {len(chunks)} chunks from {file_path_obj.name}")
+                    
+                except Exception as e:
+                    logger.error(f"Error processing file {file_path_str}: {e}", exc_info=True)
+                    continue
+            
+            logger.info(f"✓ Successfully indexed {total_chunks_indexed} new chunks from {len(new_files)} file(s)")
+        else:
+            logger.info("No new files to index")
+        
+        # Update tracking info
+        _update_indexed_files_info()
+        
+        # Reset pipeline to use updated index
+        _rag_pipeline = None
+        
+        count = vs.count()
+        return {
+            "status": "success",
+            "message": f"Index refreshed: {len(new_files)} new file(s), {len(deleted_files)} deleted file(s). Total chunks: {count}"
+        }
     
     except Exception as e:
-        logger.error(f"Failed to refresh index: {e}")
+        logger.error(f"Failed to refresh index: {e}", exc_info=True)
         return {
             "status": "error",
             "message": f"Failed to refresh index: {str(e)}"
