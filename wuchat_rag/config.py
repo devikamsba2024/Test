@@ -83,6 +83,10 @@ class Settings:
     LOG_LEVEL: str = "INFO"
     LOG_FORMAT: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
     
+    # Auto-refresh configuration
+    AUTO_REFRESH_ENABLED: bool = True  # Enable automatic document change detection
+    AUTO_REFRESH_INTERVAL_SECONDS: int = 30  # Check for changes every 30 seconds
+    
     # Streamlit UI
     STREAMLIT_HOST: str = "localhost"
     STREAMLIT_PORT: int = 8501
@@ -162,6 +166,15 @@ class Settings:
         # Logging
         if log_level := os.getenv("WUCHAT_LOG_LEVEL"):
             self.LOG_LEVEL = log_level
+        
+        # Auto-refresh
+        if auto_refresh := os.getenv("WUCHAT_AUTO_REFRESH_ENABLED"):
+            self.AUTO_REFRESH_ENABLED = auto_refresh.lower() in ("true", "1", "yes")
+        if interval := os.getenv("WUCHAT_AUTO_REFRESH_INTERVAL"):
+            try:
+                self.AUTO_REFRESH_INTERVAL_SECONDS = int(interval)
+            except ValueError:
+                pass  # Keep default
         
         # Streamlit
         if host := os.getenv("WUCHAT_STREAMLIT_HOST"):

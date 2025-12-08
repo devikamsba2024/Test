@@ -52,6 +52,57 @@ for logger_name in logging.root.manager.loggerDict:
 logger = logging.getLogger(__name__)
 logger.setLevel(log_level)
 
+
+async def auto_refresh_background_task():
+    """Background task that periodically checks for document changes and auto-refreshes the index.
+    
+    Runs continuously, checking for changes at the configured interval.
+    Non-blocking and handles errors gracefully.
+    """
+    import asyncio
+    
+    logger.info("Auto-refresh background task started")
+    
+    while True:
+        try:
+            # Wait for the configured interval
+            await asyncio.sleep(settings.AUTO_REFRESH_INTERVAL_SECONDS)
+            
+            # Check if documents have changed (lightweight check)
+            try:
+                # Import here to avoid circular dependency
+                from wuchat_rag.api import refresh_index
+                
+                # Run refresh in thread pool to avoid blocking the async loop
+                # refresh_index checks for changes internally and returns early if none
+                import concurrent.futures
+                loop = asyncio.get_event_loop()
+                executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+                
+                def refresh_sync():
+                    try:
+                        result = refresh_index()
+                        if "No changes detected" not in result.get("message", ""):
+                            logger.info(f"Auto-refresh: {result.get('message', 'success')}")
+                        else:
+                            logger.debug("Auto-refresh: No document changes detected")
+                    except Exception as e:
+                        logger.error(f"Auto-refresh error: {e}", exc_info=True)
+                
+                # Run refresh in background (don't await to avoid blocking)
+                loop.run_in_executor(executor, refresh_sync)
+                    
+            except Exception as e:
+                logger.error(f"Error in auto-refresh task: {e}", exc_info=True)
+                
+        except asyncio.CancelledError:
+            logger.info("Auto-refresh background task cancelled")
+            break
+        except Exception as e:
+            logger.error(f"Unexpected error in auto-refresh task: {e}", exc_info=True)
+            # Continue running even if there's an error
+            await asyncio.sleep(settings.AUTO_REFRESH_INTERVAL_SECONDS)
+
 # Also set level for common third-party loggers that might interfere
 for logger_name in ["uvicorn", "uvicorn.access", "uvicorn.error", "fastapi", "httpcore", "httpx"]:
     logging.getLogger(logger_name).setLevel(log_level)
@@ -189,6 +240,13 @@ async def startup_event():
     executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     loop.run_in_executor(executor, initialize_models_sync)
     logger.info("Server starting - models loading in background. API will be available shortly.")
+    
+    # Start background auto-refresh task if enabled
+    if settings.AUTO_REFRESH_ENABLED:
+        logger.info(f"Auto-refresh enabled: checking for document changes every {settings.AUTO_REFRESH_INTERVAL_SECONDS} seconds")
+        asyncio.create_task(auto_refresh_background_task())
+    else:
+        logger.info("Auto-refresh disabled - use /api/refresh endpoint to manually refresh index")
 
 # Add logging middleware
 app.add_middleware(LoggingMiddleware)
