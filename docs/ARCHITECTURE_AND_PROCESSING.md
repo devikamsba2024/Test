@@ -166,8 +166,8 @@ Documents are split into smaller chunks for efficient embedding and retrieval.
 **Function:** `chunk_text_markdown()` (lines 434-480)
 
 **Strategy:**
-- **Effective chunk size:** 2x base chunk size (e.g., 1500 chars for base 750)
-- **Overlap:** 1/5 of effective chunk size (e.g., 300 chars)
+- **Effective chunk size:** 2x base chunk size (e.g., 1000 chars for base 500)
+- **Overlap:** 1/5 of effective chunk size (e.g., 200 chars)
 - **Boundary detection priority:**
   1. List item boundaries (preserves program listings)
   2. Paragraph boundaries (double newline)
@@ -181,8 +181,8 @@ Documents are split into smaller chunks for efficient embedding and retrieval.
 - Respects `MAX_CHUNK_SIZE` limit (2000 chars)
 
 **Configuration:**
-- `CHUNK_SIZE`: 750 characters (default)
-- `CHUNK_OVERLAP`: 75 characters (default, 10% of chunk size)
+- `CHUNK_SIZE`: 500 characters (default, configurable via `WUCHAT_CHUNK_SIZE`)
+- `CHUNK_OVERLAP`: 50 characters (default, 10% of chunk size, configurable via `WUCHAT_CHUNK_OVERLAP`)
 - **File:** `wuchat_rag/config.py` (lines 39-40)
 
 #### PDF Chunking
@@ -191,8 +191,8 @@ Documents are split into smaller chunks for efficient embedding and retrieval.
 **Function:** `chunk_text_pdf()` (lines 536-580)
 
 **Strategy:**
-- **Chunk size:** Base chunk size (750 chars, no 2x multiplier)
-- **Overlap:** Standard overlap (75 chars)
+- **Chunk size:** Base chunk size (500 chars, no 2x multiplier)
+- **Overlap:** Standard overlap (50 chars)
 - **Boundary detection:** Sentence and paragraph boundaries
 - Simpler than markdown (no list item preservation)
 
@@ -636,7 +636,7 @@ vs.collection.delete(ids=[chunk_ids])
 
 **Key Settings:**
 - `DOCS_ROOT`: Documents folder path
-- `CHUNK_SIZE`: Chunk size (default: 750)
+- `CHUNK_SIZE`: Chunk size (default: 500, configurable via `WUCHAT_CHUNK_SIZE` environment variable)
 - `CHUNK_OVERLAP`: Overlap size (default: 75)
 - `EMBEDDING_MODEL_NAME`: Embedding model (default: all-MiniLM-L6-v2)
 - `CHROMA_PERSIST_DIR`: ChromaDB storage location
