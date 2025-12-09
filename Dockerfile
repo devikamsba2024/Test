@@ -58,16 +58,16 @@ ENV PYTHONUNBUFFERED=1 \
     STREAMLIT_SERVER_HEADLESS=true \
     STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
 
-# Expose Streamlit port
-EXPOSE 8501
+# Expose ports
+EXPOSE 8501 8502
 
 # Health check (FastAPI endpoint)
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
     CMD curl -f http://localhost:8501/health || exit 1
 
-# Run FastAPI server with increased timeouts for long-running RAG requests
-# Log level will be set from WUCHAT_LOG_LEVEL environment variable (converted to lowercase for uvicorn)
-CMD ["sh", "-c", "uvicorn api_server:app --host 0.0.0.0 --port 8501 --timeout-keep-alive 75 --timeout-graceful-shutdown 30 --log-level $(echo ${WUCHAT_LOG_LEVEL:-info} | tr '[:upper:]' '[:lower:]')"]
+# Run both FastAPI and Streamlit services
+# FastAPI on port 8501, Streamlit on port 8502
+CMD ["sh", "-c", "streamlit run app_streamlit.py --server.port=8502 --server.address=0.0.0.0 --server.headless=true & uvicorn api_server:app --host 0.0.0.0 --port 8501 --timeout-keep-alive 75 --timeout-graceful-shutdown 30 --log-level $(echo ${WUCHAT_LOG_LEVEL:-info} | tr '[:upper:]' '[:lower:]')"]
 
 
 
