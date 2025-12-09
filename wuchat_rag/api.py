@@ -13,8 +13,9 @@ Future API security note:
 """
 
 import logging
+import time
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Any
 import os
 
 from .config import settings
@@ -31,6 +32,14 @@ _rag_pipeline: Optional[RAGPipeline] = None
 _last_indexed_file_count: int = 0
 _last_indexed_file_hashes: set = set()
 _last_indexed_file_mtimes: Dict[str, float] = {}  # Track file modification times
+
+# Index operation status tracking
+_index_operation_status: Dict[str, Any] = {
+    "in_progress": False,
+    "operation_type": None,  # "rebuild" or "refresh"
+    "started_at": None,
+    "progress_message": None
+}
 
 
 def _get_document_files_info(docs_folder: Optional[Path] = None) -> Tuple[int, set, Dict[str, float]]:
@@ -190,19 +199,39 @@ def initialize_index(force_rebuild: bool = False) -> Dict[str, str]:
         >>> result = initialize_index(force_rebuild=True)
         >>> print(result["status"])
     """
+    global _index_operation_status
+    
     try:
         global _vector_store, _embedding_model, _rag_pipeline
         
+        # Set operation status
+        _index_operation_status = {
+            "in_progress": True,
+            "operation_type": "rebuild",
+            "started_at": time.time(),
+            "progress_message": "Starting index rebuild..."
+        }
+        
         logger.info(f"Initializing index (force_rebuild={force_rebuild})...")
+        _index_operation_status["progress_message"] = "Loading documents and generating embeddings..."
         _vector_store, _embedding_model = build_index(force_rebuild=force_rebuild)
         
         # Reset pipeline to use new index
         _rag_pipeline = None
         
+        _index_operation_status["progress_message"] = "Finalizing index..."
         count = _vector_store.count()
         
         # Update tracking info after indexing
         _update_indexed_files_info()
+        
+        # Clear operation status
+        _index_operation_status = {
+            "in_progress": False,
+            "operation_type": None,
+            "started_at": None,
+            "progress_message": None
+        }
         
         return {
             "status": "success",
@@ -211,6 +240,13 @@ def initialize_index(force_rebuild: bool = False) -> Dict[str, str]:
     
     except Exception as e:
         logger.error(f"Failed to initialize index: {e}")
+        # Clear operation status on error
+        _index_operation_status = {
+            "in_progress": False,
+            "operation_type": None,
+            "started_at": None,
+            "progress_message": None
+        }
         return {
             "status": "error",
             "message": f"Failed to initialize index: {str(e)}"
@@ -228,20 +264,94 @@ def refresh_index() -> Dict[str, str]:
     Returns:
         Dictionary with status message
     """
+    global _index_operation_status
+    
     try:
         global _vector_store, _embedding_model, _rag_pipeline
+        
+        # Set operation status
+        _index_operation_status = {
+            "in_progress": True,
+            "operation_type": "refresh",
+            "started_at": time.time(),
+            "progress_message": "Checking for document changes..."
+        }
         
         vs, emb = _ensure_initialized(auto_index=False)
         
         # Check if documents changed
         if not _check_documents_changed():
             count = vs.count()
+            # Clear operation status (no work needed)
+            _index_operation_status = {
+                "in_progress": False,
+                "operation_type": None,
+                "started_at": None,
+                "progress_message": None
+            }
             return {
                 "status": "success",
                 "message": f"No changes detected. Current chunks: {count}"
             }
         
-        logger.info("Documents changed, performing incremental index update...")
+        # Determine if we should do full rebuild or incremental refresh
+        # Strategy: If many files changed (>50 files or >30% of total), use full rebuild for better reliability
+        _, current_files, current_mtimes = _get_document_files_info()
+        current_file_count = len(current_files)
+        
+        # Get count of indexed files
+        try:
+            all_indexed = vs.collection.get(limit=100000)
+            indexed_source_files = set()
+            if all_indexed.get("metadatas"):
+                for meta in all_indexed["metadatas"]:
+                    if meta and meta.get("source_file"):
+                        indexed_source_files.add(meta["source_file"])
+            indexed_file_count = len(indexed_source_files)
+        except Exception:
+            indexed_file_count = 0
+        
+        # Decide: use full rebuild for large changes, incremental for small changes
+        should_rebuild = False
+        if indexed_file_count == 0:
+            should_rebuild = True
+            logger.info("Index is empty, using full rebuild instead of incremental refresh")
+        elif current_file_count > 0:
+            # Calculate file count change
+            file_count_change = abs(current_file_count - indexed_file_count)
+            change_percentage = (file_count_change / max(current_file_count, indexed_file_count, 1)) * 100
+            
+            # Use rebuild if: >50 files changed OR >30% change OR index is significantly incomplete
+            if file_count_change > 50 or change_percentage > 30:
+                should_rebuild = True
+                logger.info(
+                    f"Large change detected ({file_count_change} files, {change_percentage:.1f}% change), "
+                    f"using full rebuild instead of incremental refresh for better reliability"
+                )
+        
+        if should_rebuild:
+            # Use full rebuild for large changes - more reliable and actually faster
+            logger.info("Performing full rebuild (more reliable for large changes)...")
+            _index_operation_status["progress_message"] = "Performing full rebuild..."
+            _index_operation_status["operation_type"] = "rebuild"
+            _vector_store, _embedding_model = build_index(force_rebuild=True)
+            _rag_pipeline = None
+            count = _vector_store.count()
+            _update_indexed_files_info()
+            # Clear operation status
+            _index_operation_status = {
+                "in_progress": False,
+                "operation_type": None,
+                "started_at": None,
+                "progress_message": None
+            }
+            return {
+                "status": "success",
+                "message": f"Index rebuilt with {count} document chunks"
+            }
+        
+        logger.info("Documents changed, performing incremental index update (small change)...")
+        _index_operation_status["progress_message"] = "Performing incremental refresh..."
         
         # Get current indexed files from vector store
         # Note: source_file in index is sanitized (e.g., "subdir_file.md"), not full path
@@ -337,7 +447,10 @@ def refresh_index() -> Dict[str, str]:
         # Process new files incrementally (file by file to avoid memory issues)
         if new_files:
             logger.info(f"Processing {len(new_files)} new file(s) incrementally...")
+            _index_operation_status["progress_message"] = f"Processing {len(new_files)} new file(s)..."
             total_chunks_indexed = 0
+            files_processed = 0
+            files_failed = []
             
             # Import here to avoid circular dependency
             from .ingest import load_markdown, load_pdf, chunk_text_markdown, chunk_text_pdf
@@ -402,12 +515,25 @@ def refresh_index() -> Dict[str, str]:
                         total_chunks_indexed += len(batch_chunks)
                     
                     logger.info(f"  ✓ Indexed {len(chunks)} chunks from {file_path_obj.name}")
+                    files_processed += 1
+                    
+                    # Log progress every 20 files
+                    if files_processed % 20 == 0:
+                        progress_pct = (files_processed / len(new_files)) * 100
+                        logger.info(f"Progress: {files_processed}/{len(new_files)} files processed ({progress_pct:.1f}%), {total_chunks_indexed} chunks indexed so far...")
                     
                 except Exception as e:
+                    files_failed.append((file_path_obj.name, str(e)))
                     logger.error(f"Error processing file {file_path_str}: {e}", exc_info=True)
                     continue
             
-            logger.info(f"✓ Successfully indexed {total_chunks_indexed} new chunks from {len(new_files)} file(s)")
+            logger.info(f"✓ Successfully indexed {total_chunks_indexed} new chunks from {files_processed}/{len(new_files)} file(s)")
+            if files_failed:
+                logger.warning(f"Failed to index {len(files_failed)} file(s):")
+                for failed_file, error in files_failed[:10]:  # Show first 10
+                    logger.warning(f"  - {failed_file}: {error}")
+                if len(files_failed) > 10:
+                    logger.warning(f"  ... and {len(files_failed) - 10} more files")
         else:
             logger.info("No new files to index")
         
@@ -418,6 +544,45 @@ def refresh_index() -> Dict[str, str]:
         _rag_pipeline = None
         
         count = vs.count()
+        
+        # Validate that all expected files were indexed
+        # Get all current files from filesystem
+        _, current_files, _ = _get_document_files_info()
+        from .security import safe_filename
+        expected_source_files = set()
+        for file_path in current_files:
+            try:
+                rel_path = file_path.relative_to(settings.DOCS_ROOT)
+                source_file = safe_filename(str(rel_path).replace("/", "_"))
+            except ValueError:
+                source_file = safe_filename(file_path.name)
+            expected_source_files.add(source_file)
+        
+        # Get all indexed source files
+        try:
+            all_results = vs.collection.get(limit=100000)
+            indexed_source_files = set()
+            if all_results.get('metadatas'):
+                for meta in all_results['metadatas']:
+                    if meta and 'source_file' in meta:
+                        indexed_source_files.add(meta['source_file'])
+            
+            indexed_file_count = len(indexed_source_files)
+            expected_file_count = len(expected_source_files)
+            missing_files = expected_source_files - indexed_source_files
+            
+            logger.info(f"Index validation: {indexed_file_count}/{expected_file_count} source files indexed")
+            
+            if missing_files:
+                logger.warning(f"Missing {len(missing_files)} source files from index:")
+                for missing_file in sorted(list(missing_files))[:10]:  # Show first 10
+                    logger.warning(f"  - {missing_file}")
+                if len(missing_files) > 10:
+                    logger.warning(f"  ... and {len(missing_files) - 10} more files")
+            else:
+                logger.info("✓ All source files successfully indexed!")
+        except Exception as e:
+            logger.warning(f"Could not validate index completeness: {e}")
         
         # Build summary message
         summary_parts = []
@@ -434,6 +599,14 @@ def refresh_index() -> Dict[str, str]:
         else:
             message = f"Index refreshed. Total chunks: {count}"
         
+        # Clear operation status
+        _index_operation_status = {
+            "in_progress": False,
+            "operation_type": None,
+            "started_at": None,
+            "progress_message": None
+        }
+        
         return {
             "status": "success",
             "message": message
@@ -441,6 +614,13 @@ def refresh_index() -> Dict[str, str]:
     
     except Exception as e:
         logger.error(f"Failed to refresh index: {e}", exc_info=True)
+        # Clear operation status on error
+        _index_operation_status = {
+            "in_progress": False,
+            "operation_type": None,
+            "started_at": None,
+            "progress_message": None
+        }
         return {
             "status": "error",
             "message": f"Failed to refresh index: {str(e)}"
@@ -531,6 +711,30 @@ def get_index_status() -> Dict:
             "status": "error",
             "error": str(e)
         }
+
+
+def get_index_operation_status() -> Dict[str, Any]:
+    """Get status of any ongoing index operation (rebuild or refresh).
+    
+    Returns:
+        Dictionary with operation status including:
+        - in_progress: bool
+        - operation_type: str or None ("rebuild" or "refresh")
+        - started_at: float or None (timestamp)
+        - progress_message: str or None
+        - elapsed_seconds: float or None
+    """
+    global _index_operation_status
+    
+    status = _index_operation_status.copy()
+    
+    # Calculate elapsed time if operation is in progress
+    if status["in_progress"] and status["started_at"]:
+        status["elapsed_seconds"] = time.time() - status["started_at"]
+    else:
+        status["elapsed_seconds"] = None
+    
+    return status
 
 
 # Future FastAPI endpoint examples (commented for reference):

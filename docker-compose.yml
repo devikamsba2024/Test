@@ -5,7 +5,8 @@ services:
       dockerfile: Dockerfile
     container_name: wuchat-rag
     ports:
-      - "8501:8501"
+      - "8501:8501"  # FastAPI
+      - "8502:8502"  # Streamlit
     # Add host.docker.internal for accessing host services (vLLM)
     # On Linux, this allows container to access services on host machine
     extra_hosts:

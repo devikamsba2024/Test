@@ -84,7 +84,7 @@ class Settings:
     LOG_FORMAT: str = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
     
     # Auto-refresh configuration
-    AUTO_REFRESH_ENABLED: bool = True  # Enable automatic document change detection
+    AUTO_REFRESH_ENABLED: bool = False  # Enable automatic document change detection (disabled by default to prevent concurrent rebuilds)
     AUTO_REFRESH_INTERVAL_SECONDS: int = 30  # Check for changes every 30 seconds
     
     # Streamlit UI

@@ -20,7 +20,8 @@ from wuchat_rag.api import (
     initialize_index,
     refresh_index,
     answer_question,
-    get_index_status
+    get_index_status,
+    get_index_operation_status
 )
 from wuchat_rag.config import settings
 
@@ -53,11 +54,42 @@ logger = logging.getLogger(__name__)
 logger.setLevel(log_level)
 
 
+# Global flag for auto-refresh (can be toggled at runtime)
+_auto_refresh_enabled = settings.AUTO_REFRESH_ENABLED
+_auto_refresh_interval = settings.AUTO_REFRESH_INTERVAL_SECONDS
+
+def get_auto_refresh_status() -> bool:
+    """Get current auto-refresh status."""
+    global _auto_refresh_enabled
+    return _auto_refresh_enabled
+
+def get_auto_refresh_interval() -> int:
+    """Get current auto-refresh interval in seconds."""
+    global _auto_refresh_interval
+    return _auto_refresh_interval
+
+def set_auto_refresh_status(enabled: bool) -> None:
+    """Set auto-refresh status (takes effect immediately)."""
+    global _auto_refresh_enabled
+    _auto_refresh_enabled = enabled
+    logger.info(f"Auto-refresh {'enabled' if enabled else 'disabled'}")
+
+def set_auto_refresh_interval(interval_seconds: int) -> None:
+    """Set auto-refresh interval (takes effect on next cycle)."""
+    global _auto_refresh_interval
+    if interval_seconds < 10:
+        raise ValueError("Auto-refresh interval must be at least 10 seconds")
+    if interval_seconds > 3600:
+        raise ValueError("Auto-refresh interval cannot exceed 3600 seconds (1 hour)")
+    _auto_refresh_interval = interval_seconds
+    logger.info(f"Auto-refresh interval set to {interval_seconds} seconds")
+
 async def auto_refresh_background_task():
     """Background task that periodically checks for document changes and auto-refreshes the index.
     
     Runs continuously, checking for changes at the configured interval.
     Non-blocking and handles errors gracefully.
+    Checks the global _auto_refresh_enabled flag dynamically.
     """
     import asyncio
     
@@ -65,8 +97,15 @@ async def auto_refresh_background_task():
     
     while True:
         try:
+            # Get current interval (can be changed dynamically)
+            current_interval = get_auto_refresh_interval()
             # Wait for the configured interval
-            await asyncio.sleep(settings.AUTO_REFRESH_INTERVAL_SECONDS)
+            await asyncio.sleep(current_interval)
+            
+            # Check if auto-refresh is enabled (check dynamically)
+            if not get_auto_refresh_status():
+                logger.debug("Auto-refresh is disabled, skipping check")
+                continue
             
             # Check if documents have changed (lightweight check)
             try:
@@ -241,10 +280,10 @@ async def startup_event():
     loop.run_in_executor(executor, initialize_models_sync)
     logger.info("Server starting - models loading in background. API will be available shortly.")
     
-    # Start background auto-refresh task if enabled
+    # Always start background auto-refresh task (it checks the flag dynamically)
+    asyncio.create_task(auto_refresh_background_task())
     if settings.AUTO_REFRESH_ENABLED:
         logger.info(f"Auto-refresh enabled: checking for document changes every {settings.AUTO_REFRESH_INTERVAL_SECONDS} seconds")
-        asyncio.create_task(auto_refresh_background_task())
     else:
         logger.info("Auto-refresh disabled - use /api/refresh endpoint to manually refresh index")
 
@@ -518,6 +557,76 @@ async def rebuild_endpoint(force: bool = Query(False, description="Force rebuild
             status="error",
             message=f"Failed to rebuild index: {str(e)}"
         )
+
+
+@app.get("/api/auto-refresh/status")
+async def get_auto_refresh_status_endpoint():
+    """Get current auto-refresh status.
+    
+    Returns:
+        Dictionary with auto-refresh status and interval
+    """
+    return {
+        "enabled": get_auto_refresh_status(),
+        "interval_seconds": get_auto_refresh_interval()
+    }
+
+
+@app.post("/api/auto-refresh/toggle")
+async def toggle_auto_refresh_endpoint(enabled: bool = Query(..., description="Enable or disable auto-refresh")):
+    """Toggle auto-refresh on or off.
+    
+    Args:
+        enabled: True to enable, False to disable
+        
+    Returns:
+        Dictionary with new status
+    """
+    set_auto_refresh_status(enabled)
+    return {
+        "status": "success",
+        "enabled": enabled,
+        "message": f"Auto-refresh {'enabled' if enabled else 'disabled'}"
+    }
+
+
+@app.post("/api/auto-refresh/interval")
+async def set_auto_refresh_interval_endpoint(interval: int = Query(..., ge=10, le=3600, description="Interval in seconds (10-3600)")):
+    """Set auto-refresh interval.
+    
+    Args:
+        interval: Interval in seconds (minimum 10, maximum 3600)
+        
+    Returns:
+        Dictionary with new interval
+    """
+    try:
+        set_auto_refresh_interval(interval)
+        return {
+            "status": "success",
+            "interval_seconds": interval,
+            "message": f"Auto-refresh interval set to {interval} seconds"
+        }
+    except ValueError as e:
+        return {
+            "status": "error",
+            "message": str(e)
+        }
+
+
+@app.get("/api/index-operation-status")
+async def get_index_operation_status_endpoint():
+    """Get status of any ongoing index operation (rebuild or refresh).
+    
+    Returns:
+        Dictionary with operation status including:
+        - in_progress: bool
+        - operation_type: str or None ("rebuild" or "refresh")
+        - started_at: float or None (timestamp)
+        - progress_message: str or None
+        - elapsed_seconds: float or None
+    """
+    return get_index_operation_status()
 
 
 if __name__ == "__main__":

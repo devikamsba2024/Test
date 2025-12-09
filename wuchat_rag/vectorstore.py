@@ -4,6 +4,7 @@ Provides functions to build the index, refresh it, and retrieve relevant chunks.
 """
 
 import logging
+from collections import defaultdict
 from pathlib import Path
 from typing import List, Optional, Tuple, Dict, Any
 
@@ -165,9 +166,13 @@ class ChromaVectorStore:
         self._bm25_chunk_ids: List[str] = []
         self._bm25_chunk_metadatas: List[Dict[str, Any]] = []
         
+        # Track when BM25 index was last updated (to avoid frequent rebuilds)
+        self._bm25_last_update_count: int = 0
+        
         # Build BM25 index if collection has documents
         if self.collection.count() > 0:
             self._update_bm25_index()
+            self._bm25_last_update_count = self.collection.count()
         
         logger.info(f"Initialized Chroma vector store at {persist_directory}")
     
@@ -202,16 +207,57 @@ class ChromaVectorStore:
             for chunk in chunks
         ]
         
-        # Add to collection
-        self.collection.add(
-            ids=ids,
-            embeddings=embeddings,
-            documents=texts,
-            metadatas=metadatas
-        )
+        # Add to collection with retry logic in case collection reference becomes stale
+        try:
+            self.collection.add(
+                ids=ids,
+                embeddings=embeddings,
+                documents=texts,
+                metadatas=metadatas
+            )
+        except Exception as e:
+            # If collection doesn't exist or reference is stale, refresh it and retry
+            error_str = str(e)
+            error_type = type(e).__name__
+            if "does not exist" in error_str or "NotFoundError" in error_type or "Collection" in error_str:
+                logger.warning(f"Collection reference stale (error: {error_type}), refreshing collection and retrying...")
+                # Refresh collection reference
+                try:
+                    self.collection = self.client.get_or_create_collection(
+                        name=self.collection_name,
+                        metadata={"description": "WuChat RAG document embeddings"}
+                    )
+                    # Retry the add operation
+                    self.collection.add(
+                        ids=ids,
+                        embeddings=embeddings,
+                        documents=texts,
+                        metadatas=metadatas
+                    )
+                    logger.info(f"Successfully added {len(chunks)} chunks after refreshing collection reference")
+                except Exception as retry_error:
+                    logger.error(f"Failed to add chunks even after refreshing collection: {retry_error}", exc_info=True)
+                    raise
+            else:
+                # Re-raise if it's a different error
+                logger.error(f"Unexpected error adding chunks to collection: {e}", exc_info=True)
+                raise
         
-        # Update BM25 index
-        self._update_bm25_index()
+        # Update BM25 index less frequently to avoid collection reference issues
+        # Only update every 10 batches (1000 chunks) or when explicitly requested
+        # This reduces the number of expensive collection.get() calls that can cause
+        # collection reference to become stale during rapid batch processing
+        current_count = self.collection.count()
+        chunks_since_last_update = current_count - self._bm25_last_update_count
+        
+        # Update BM25 index every 1000 chunks or if it's the first batch
+        if chunks_since_last_update >= 1000 or self._bm25_last_update_count == 0:
+            try:
+                self._update_bm25_index()
+                self._bm25_last_update_count = current_count
+            except Exception as e:
+                # Don't fail the entire batch if BM25 update fails
+                logger.warning(f"Failed to update BM25 index (non-critical): {e}")
         
         logger.info(f"Added {len(chunks)} chunks to vector store")
     
@@ -457,7 +503,24 @@ class ChromaVectorStore:
     
     def count(self) -> int:
         """Get number of chunks in the vector store."""
-        return self.collection.count()
+        try:
+            return self.collection.count()
+        except Exception as e:
+            # If collection reference is stale, refresh it and retry
+            error_str = str(e)
+            error_type = type(e).__name__
+            if "does not exist" in error_str or "NotFoundError" in error_type or "Collection" in error_str:
+                logger.debug(f"Collection reference stale in count(), refreshing: {error_type}")
+                # Refresh collection reference
+                self.collection = self.client.get_or_create_collection(
+                    name=self.collection_name,
+                    metadata={"description": "WuChat RAG document embeddings"}
+                )
+                # Retry the count operation
+                return self.collection.count()
+            else:
+                # Re-raise if it's a different error
+                raise
     
     def get_chunk_by_index(
         self,
@@ -538,6 +601,13 @@ def build_index(
         logger.warning("No chunks to index")
         return vector_store, embedding_model
     
+    # Count unique source files for validation
+    source_file_counts = defaultdict(int)
+    for chunk in chunks:
+        source_file_counts[chunk.source_file] += 1
+    expected_file_count = len(source_file_counts)
+    logger.info(f"Found {expected_file_count} unique source files with {len(chunks)} total chunks to index")
+    
     # Generate embeddings and add in batches to avoid memory issues
     logger.info(f"Generating embeddings for {len(chunks)} chunks in batches...")
     
@@ -546,17 +616,75 @@ def build_index(
     embedding_batch_size = 32  # Smaller batch for embeddings
     total_batches = (len(chunks) + batch_size - 1) // batch_size
     
+    # Track progress and errors
+    successful_batches = 0
+    failed_batches = []
+    chunks_indexed = 0
+    
     for i in range(0, len(chunks), batch_size):
         batch_chunks = chunks[i:i + batch_size]
         batch_num = (i // batch_size) + 1
         
-        if batch_num % 10 == 0 or batch_num == total_batches:
-            logger.info(f"Processing batch {batch_num}/{total_batches} ({len(batch_chunks)} chunks)...")
+        # Log progress more frequently
+        if batch_num % 5 == 0 or batch_num == total_batches or batch_num == 1:
+            progress_pct = (batch_num / total_batches) * 100
+            logger.info(f"Processing batch {batch_num}/{total_batches} ({progress_pct:.1f}% complete, {len(batch_chunks)} chunks in this batch)...")
         
-        texts = [chunk.text for chunk in batch_chunks]
-        embeddings = embedding_model.embed(texts, batch_size=embedding_batch_size)
-        vector_store.add_chunks(batch_chunks, embeddings)
-    logger.info(f"Index build complete with {len(chunks)} chunks")
+        try:
+            texts = [chunk.text for chunk in batch_chunks]
+            embeddings = embedding_model.embed(texts, batch_size=embedding_batch_size)
+            vector_store.add_chunks(batch_chunks, embeddings)
+            successful_batches += 1
+            chunks_indexed += len(batch_chunks)
+            
+            # Log progress every 10 batches
+            if batch_num % 10 == 0:
+                progress_pct = (batch_num / total_batches) * 100
+                logger.info(f"Progress: {batch_num}/{total_batches} batches ({progress_pct:.1f}%), {chunks_indexed}/{len(chunks)} chunks indexed so far...")
+        except Exception as e:
+            failed_batches.append((batch_num, len(batch_chunks), str(e)))
+            logger.error(f"Error processing batch {batch_num}/{total_batches} ({len(batch_chunks)} chunks): {e}", exc_info=True)
+            # Continue with next batch instead of stopping
+    
+    # Final summary
+    logger.info(f"Index build complete: {chunks_indexed}/{len(chunks)} chunks indexed ({successful_batches}/{total_batches} batches successful)")
+    
+    # Update BM25 index one final time to ensure it's complete
+    if chunks_indexed > 0:
+        try:
+            logger.info("Building final BM25 index...")
+            vector_store._update_bm25_index()
+            vector_store._bm25_last_update_count = vector_store.collection.count()
+            logger.info("✓ BM25 index built successfully")
+        except Exception as e:
+            logger.warning(f"Failed to build final BM25 index (non-critical): {e}")
+    
+    if failed_batches:
+        logger.warning(f"Failed to index {len(failed_batches)} batches: {failed_batches}")
+    
+    # Validate that all source files were indexed
+    if chunks_indexed > 0:
+        # Get all indexed source files
+        all_results = vector_store.collection.get(limit=100000)
+        indexed_source_files = set()
+        if all_results.get('metadatas'):
+            for meta in all_results['metadatas']:
+                if meta and 'source_file' in meta:
+                    indexed_source_files.add(meta['source_file'])
+        
+        indexed_file_count = len(indexed_source_files)
+        missing_files = set(source_file_counts.keys()) - indexed_source_files
+        
+        logger.info(f"Index validation: {indexed_file_count}/{expected_file_count} source files indexed")
+        
+        if missing_files:
+            logger.warning(f"Missing {len(missing_files)} source files from index:")
+            for missing_file in sorted(missing_files)[:10]:  # Show first 10
+                logger.warning(f"  - {missing_file} ({source_file_counts[missing_file]} chunks expected)")
+            if len(missing_files) > 10:
+                logger.warning(f"  ... and {len(missing_files) - 10} more files")
+        else:
+            logger.info("✓ All source files successfully indexed!")
     
     return vector_store, embedding_model
 

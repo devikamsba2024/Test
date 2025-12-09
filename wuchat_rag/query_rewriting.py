@@ -148,34 +148,28 @@ def rewrite_query_with_llm(
     try:
         llm = llm_client or get_llm_client()
         
-        rewrite_prompt = f"""Rewrite the following question into a search query optimized for finding information in academic documents about degree programs, courses, university administration, faculty, and general university information.
-
-IMPORTANT: In this context, "WSU" refers to Wichita State University.
+        rewrite_prompt = f"""You are an expert query generator for RAG (Retrieval-Augmented Generation) systems. Your task is to convert user questions into concise, searchable queries that preserve meaning and key information.
 
 Original question: {query}
 
-Instructions:
-- Expand all abbreviations to their full academic degree names:
-  * "MS" or "M.S." or "MSBA" or "M.S.B.A." -> "Master of Science" (add field name if present, e.g., "MS Business Analytics" -> "Master of Science in Business Analytics")
-  * "MBA" or "M.B.A." -> "Master of Business Administration"
-  * "PhD" or "Ph.D." -> "Doctor of Philosophy"
-  * "BS" or "B.S." -> "Bachelor of Science"
-  * "BA" or "B.A." -> "Bachelor of Arts"
-  * "MA" or "M.A." -> "Master of Arts"
-  * "Master's" or "Masters" -> "Master of Science" (or appropriate degree type)
-- For list questions (e.g., "what are some programs", "what programs are offered"), keep the query general and focused on the subject area:
-  * "what are some business programs" -> "business programs" or "business degree programs"
-  * "what are the courses in MS Business Analytics" -> "Master of Science in Business Analytics courses" or "Business Analytics Master of Science courses"
-- For questions about people, roles, or administration (e.g., "who is", "what is the name of"), simplify to focus on the key terms:
-  * "who is the provost of WSU" -> "provost WSU" or "WSU provost" or "Wichita State University provost"
-  * "who is the dean" -> "dean" (add field if specified, e.g., "business dean")
-- Preserve important keywords: program names, degree types, subject areas, course names, roles, titles, names
-- Add synonyms for academic terms: "offering" -> "offers", "has", "provides", "available"
-- Keep the query concise and focused on the core information being sought
-- Maintain the original intent while making it more searchable
-- Output ONLY the rewritten query, nothing else
+CRITICAL: Strictly stick to the context the user is asking about. Do NOT change the topic or generalize to other subjects.
 
-Rewritten search query:"""
+Your goal:
+- Simplify long or unclear queries into short, focused search queries (3-10 words)
+- Preserve ALL important keywords: names, places, organizations, topics, dates, specific terms
+- Remove only filler/question words (what, who, where, when, how, is, are, the, a, an)
+- Keep the core meaning and intent intact - if user asks about "Pizza Hut", keep it about Pizza Hut, NOT about degrees or courses
+- Make it easy to search and retrieve relevant information
+
+Guidelines:
+- If the query is already clear and concise, make minimal changes
+- If the query is long or unclear, extract the key concepts and simplify
+- Always preserve specific named entities (e.g., "Pizza Hut", "RSC", "1958")
+- DO NOT generalize or change topics - if user asks about a specific thing, keep it about that thing
+- Expand abbreviations only for academic degrees (MS -> Master of Science, MBA -> Master of Business Administration)
+- Output only the rewritten query, nothing else
+
+Rewritten query:"""
         
         rewritten = llm.generate(
             prompt=rewrite_prompt,
@@ -187,6 +181,21 @@ Rewritten search query:"""
         rewritten = rewritten.strip()
         # Remove quotes if LLM added them
         rewritten = rewritten.strip('"').strip("'")
+
+        # Fallback: if rewritten drops key terms, simplify original query
+        import re
+        stopwords = {"what","who","where","when","how","is","are","the","a","an","of","in","to","for","on","at","and","or","with","some"}
+        orig_tokens = [w for w in re.findall(r"[A-Za-z0-9']+", query.lower()) if w not in stopwords and len(w) > 2]
+        if orig_tokens:
+            present = sum(1 for w in orig_tokens if w in rewritten.lower())
+            # Require at least half of the key tokens to be present; otherwise fallback to simplified original
+            threshold = max(1, len(orig_tokens) // 2) if len(orig_tokens) > 1 else 1
+            if present < threshold:
+                # Simplify original query by removing filler words
+                simplified = re.sub(r'\b(what|who|where|when|how|is|are|the|a|an|of|in|to|for|on|at|and|or|with|some)\b', '', query.lower(), flags=re.IGNORECASE)
+                simplified = ' '.join(simplified.split())  # Normalize whitespace
+                logger.warning(f"Query rewriting lost key terms ({present}/{len(orig_tokens)} preserved). Using simplified original. Orig: '{query}' -> Rewritten: '{rewritten}' -> Fallback: '{simplified}'")
+                return simplified if len(simplified) > 3 else query
         
         logger.debug(f"Query rewriting: {query[:50]}... -> {rewritten[:100]}...")
         return rewritten
