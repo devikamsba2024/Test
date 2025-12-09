@@ -60,5 +60,8 @@ Thumbs.db
 # Docker Compose overrides (machine-specific)
 docker-compose.override.yml
 
+# Documentation folder (excluded from version control)
+docs/
+
 
 
