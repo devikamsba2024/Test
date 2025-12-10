@@ -279,8 +279,28 @@ def refresh_index() -> Dict[str, str]:
         
         vs, emb = _ensure_initialized(auto_index=False)
         
-        # Check if documents changed
-        if not _check_documents_changed():
+        # Get current files from filesystem and indexed files from vector store
+        _, current_files, current_mtimes = _get_document_files_info()
+        current_file_count = len(current_files)
+        
+        # Get count of indexed files (from actual index, not tracking variables)
+        try:
+            all_indexed = vs.collection.get(limit=100000)
+            indexed_source_files = set()
+            if all_indexed.get("metadatas"):
+                for meta in all_indexed["metadatas"]:
+                    if meta and meta.get("source_file"):
+                        indexed_source_files.add(meta["source_file"])
+            indexed_file_count = len(indexed_source_files)
+        except Exception:
+            indexed_file_count = 0
+        
+        # Check if documents changed OR if index is incomplete
+        # This handles the case where rebuild stopped early but tracking info was updated
+        documents_changed = _check_documents_changed()
+        index_incomplete = indexed_file_count < current_file_count
+        
+        if not documents_changed and not index_incomplete:
             count = vs.count()
             # Clear operation status (no work needed)
             _index_operation_status = {
@@ -294,22 +314,16 @@ def refresh_index() -> Dict[str, str]:
                 "message": f"No changes detected. Current chunks: {count}"
             }
         
+        # Log if index is incomplete (rebuild likely stopped early)
+        if index_incomplete:
+            missing_count = current_file_count - indexed_file_count
+            logger.warning(
+                f"Index is incomplete: {indexed_file_count} files indexed but {current_file_count} files exist "
+                f"({missing_count} files missing). This may indicate a previous rebuild stopped early."
+            )
+        
         # Determine if we should do full rebuild or incremental refresh
         # Strategy: If many files changed (>50 files or >30% of total), use full rebuild for better reliability
-        _, current_files, current_mtimes = _get_document_files_info()
-        current_file_count = len(current_files)
-        
-        # Get count of indexed files
-        try:
-            all_indexed = vs.collection.get(limit=100000)
-            indexed_source_files = set()
-            if all_indexed.get("metadatas"):
-                for meta in all_indexed["metadatas"]:
-                    if meta and meta.get("source_file"):
-                        indexed_source_files.add(meta["source_file"])
-            indexed_file_count = len(indexed_source_files)
-        except Exception:
-            indexed_file_count = 0
         
         # Decide: use full rebuild for large changes, incremental for small changes
         should_rebuild = False
@@ -321,13 +335,31 @@ def refresh_index() -> Dict[str, str]:
             file_count_change = abs(current_file_count - indexed_file_count)
             change_percentage = (file_count_change / max(current_file_count, indexed_file_count, 1)) * 100
             
-            # Use rebuild if: >50 files changed OR >30% change OR index is significantly incomplete
-            if file_count_change > 50 or change_percentage > 30:
-                should_rebuild = True
-                logger.info(
-                    f"Large change detected ({file_count_change} files, {change_percentage:.1f}% change), "
-                    f"using full rebuild instead of incremental refresh for better reliability"
-                )
+            # For incomplete indexes (missing files), prefer incremental refresh - it's faster and handles missing files correctly
+            # Only use rebuild for incomplete indexes if change is very large (>100 files AND >50% change)
+            if index_incomplete:
+                # For incomplete indexes, use more lenient thresholds to prefer incremental refresh
+                if file_count_change > 100 and change_percentage > 50:
+                    should_rebuild = True
+                    logger.info(
+                        f"Index is incomplete with very large change ({file_count_change} files, {change_percentage:.1f}% change), "
+                        f"using full rebuild for better reliability"
+                    )
+                else:
+                    should_rebuild = False
+                    logger.info(
+                        f"Index is incomplete ({indexed_file_count}/{current_file_count} files indexed, "
+                        f"{file_count_change} files missing, {change_percentage:.1f}% change). "
+                        f"Using incremental refresh to add missing files (faster and preserves existing data)."
+                    )
+            else:
+                # For other changes (new files, updates), use standard thresholds
+                if file_count_change > 50 or change_percentage > 30:
+                    should_rebuild = True
+                    logger.info(
+                        f"Large change detected ({file_count_change} files, {change_percentage:.1f}% change), "
+                        f"using full rebuild instead of incremental refresh for better reliability"
+                    )
         
         if should_rebuild:
             # Use full rebuild for large changes - more reliable and actually faster
