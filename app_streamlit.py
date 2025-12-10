@@ -71,6 +71,97 @@ def initialize_session_state():
         st.session_state.index_initialized = False
 
 
+def get_folder_processing_status():
+    """Get processing status for each folder."""
+    from wuchat_rag.vectorstore import ChromaVectorStore
+    from wuchat_rag.security import safe_filename
+    from pathlib import Path
+    
+    folder_status = {}
+    
+    try:
+        # Get vector store
+        vector_store = ChromaVectorStore(
+            persist_directory=str(settings.CHROMA_PERSIST_DIR),
+            collection_name="wuchat_docs"
+        )
+        
+        # Get all indexed source files
+        indexed_source_files = set()
+        try:
+            all_results = vector_store.collection.get()
+            if all_results and "metadatas" in all_results:
+                for metadata in all_results["metadatas"]:
+                    if metadata and "source_file" in metadata:
+                        indexed_source_files.add(metadata["source_file"])
+        except Exception as e:
+            logger.debug(f"Could not get indexed files: {e}")
+        
+        # Get all files from filesystem organized by folder
+        docs_root = Path(settings.DOCS_ROOT)
+        if not docs_root.exists():
+            return folder_status
+        
+        # Organize files by folder (handles nested folders)
+        folder_files = {}  # folder_path -> {files: set, indexed: set}
+        
+        for file_path in docs_root.rglob("*"):
+            if file_path.is_file() and file_path.suffix.lower() in (".md", ".pdf"):
+                try:
+                    rel_path = file_path.relative_to(docs_root)
+                    source_file = safe_filename(str(rel_path).replace("/", "_"))
+                    
+                    # Get folder path - handle nested folders properly
+                    # rel_path.parent gives the folder path relative to docs_root
+                    if rel_path.parent == Path("."):
+                        folder_path = "root"
+                    else:
+                        # Use the full folder path as string (e.g., "folder1/subfolder1")
+                        folder_path = str(rel_path.parent).replace("\\", "/")  # Normalize path separators
+                    
+                    if folder_path not in folder_files:
+                        folder_files[folder_path] = {"files": set(), "indexed": set()}
+                    folder_files[folder_path]["files"].add(source_file)
+                    
+                    # Check if this file is indexed
+                    if source_file in indexed_source_files:
+                        folder_files[folder_path]["indexed"].add(source_file)
+                except Exception as e:
+                    logger.debug(f"Error processing file {file_path}: {e}")
+        
+        # Calculate status for each folder (including nested folders)
+        for folder_path, data in folder_files.items():
+            total_files = len(data["files"])
+            indexed_files = len(data["indexed"])
+            percentage = (indexed_files / total_files * 100) if total_files > 0 else 0
+            
+            # Get lists of indexed and missing files
+            indexed_file_list = sorted(list(data["indexed"]))
+            missing_file_list = sorted(list(data["files"] - data["indexed"]))
+            
+            # Determine folder depth for display (count path separators)
+            depth = folder_path.count("/") if folder_path != "root" else 0
+            
+            folder_status[folder_path] = {
+                "total": total_files,
+                "indexed": indexed_files,
+                "percentage": percentage,
+                "status": "complete" if percentage == 100 else "incomplete",
+                "indexed_files": indexed_file_list,
+                "missing_files": missing_file_list,
+                "depth": depth,
+                "path": folder_path
+            }
+    
+    except Exception as e:
+        logger.error(f"Error getting folder status: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
+    
+    return folder_status
+    return folder_status
+
+
 def get_dashboard_stats():
     """Get comprehensive dashboard statistics."""
     from wuchat_rag.vectorstore import ChromaVectorStore
@@ -220,15 +311,88 @@ def display_dashboard():
         st.metric(
             "Documents in Vector DB",
             f"{stats['documents_in_vector_db']:,}",
-            help="Number of unique source files indexed"
+            help="Number of unique documents indexed"
         )
     
     with col3:
         st.metric(
             "Documents in Repository",
             f"{stats['documents_in_repo']:,}",
-            help="Total number of .md and .pdf files in the documents folder"
+            help="Total number of documents in the repository"
         )
+    
+    st.divider()
+    
+    # Folder Processing Status
+    st.subheader("📁 Folder Processing Status")
+    
+    with st.spinner("Loading folder status..."):
+        folder_status = get_folder_processing_status()
+    
+    if folder_status:
+        # Sort folders by path depth and name to show hierarchy
+        # Root folders first, then nested folders
+        sorted_folders = sorted(
+            folder_status.items(), 
+            key=lambda x: (x[1].get("depth", 0), x[0])
+        )
+        
+        # Display folders with proper indentation for nested structure
+        for folder_path, status in sorted_folders:
+            # For nested folders, show full path or just folder name
+            if folder_path == "root":
+                folder_name = "Root"
+                folder_display_name = "Root"
+            else:
+                # Show full path for nested folders to make hierarchy clear
+                folder_display_name = folder_path
+                # Also show just the folder name (last part)
+                folder_name = folder_path.split("/")[-1]
+            
+            percentage = status["percentage"]
+            indexed = status["indexed"]
+            total = status["total"]
+            indexed_files = status.get("indexed_files", [])
+            missing_files = status.get("missing_files", [])
+            depth = status.get("depth", 0)
+            
+            # Add indentation for nested folders
+            indent = "  " * depth  # 2 spaces per level
+            folder_display = f"{indent}📁 {folder_display_name}" if depth > 0 else f"📁 {folder_display_name}"
+            
+            # Create progress bar
+            col1, col2 = st.columns([3, 1])
+            with col1:
+                if percentage == 100:
+                    st.success(f"✅ **{folder_display}**: {indexed}/{total} files ({percentage:.0f}% processed)")
+                else:
+                    st.warning(f"⚠️ **{folder_display}**: {indexed}/{total} files ({percentage:.0f}% processed)")
+                st.progress(percentage / 100)
+            with col2:
+                st.metric("", f"{percentage:.0f}%")
+            
+            # Show file details in expandable section
+            with st.expander(f"{indent}  📄 View files in **{folder_display_name}**"):
+                if indexed_files:
+                    st.markdown(f"**✅ Processed files ({len(indexed_files)}):**")
+                    # Display in columns for better layout
+                    cols = st.columns(min(3, len(indexed_files)))
+                    for file_idx, file_name in enumerate(indexed_files):
+                        with cols[file_idx % len(cols)]:
+                            st.markdown(f"✅ {file_name}")
+                
+                if missing_files:
+                    st.markdown(f"**❌ Not processed ({len(missing_files)}):**")
+                    # Display in columns for better layout
+                    cols = st.columns(min(3, len(missing_files)))
+                    for file_idx, file_name in enumerate(missing_files):
+                        with cols[file_idx % len(cols)]:
+                            st.markdown(f"❌ {file_name}")
+                
+                if not indexed_files and not missing_files:
+                    st.info("No files found in this folder.")
+    else:
+        st.info("No folders found or unable to get folder status.")
     
     # Auto-refresh status and toggle
     st.divider()

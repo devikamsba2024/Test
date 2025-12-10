@@ -87,6 +87,13 @@ class Settings:
     AUTO_REFRESH_ENABLED: bool = False  # Enable automatic document change detection (disabled by default to prevent concurrent rebuilds)
     AUTO_REFRESH_INTERVAL_SECONDS: int = 30  # Check for changes every 30 seconds
     
+    # Batch processing configuration (for memory efficiency)
+    # Increased defaults for 8GB RAM systems
+    CHUNK_BATCH_SIZE: int = 200  # Number of chunks to process in each batch during indexing (increased from 100)
+    EMBEDDING_BATCH_SIZE: int = 64  # Number of texts to embed in each batch (increased from 32 for 8GB RAM)
+    REFRESH_CHUNK_BATCH_SIZE: int = 100  # Smaller batches for incremental refresh (increased from 50)
+    REFRESH_EMBEDDING_BATCH_SIZE: int = 32  # Smaller embedding batches for incremental refresh (increased from 16)
+    
     # Streamlit UI
     STREAMLIT_HOST: str = "localhost"
     STREAMLIT_PORT: int = 8501
@@ -175,6 +182,16 @@ class Settings:
                 self.AUTO_REFRESH_INTERVAL_SECONDS = int(interval)
             except ValueError:
                 pass  # Keep default
+        
+        # Batch processing
+        if chunk_batch := os.getenv("WUCHAT_CHUNK_BATCH_SIZE"):
+            self.CHUNK_BATCH_SIZE = int(chunk_batch)
+        if emb_batch := os.getenv("WUCHAT_EMBEDDING_BATCH_SIZE"):
+            self.EMBEDDING_BATCH_SIZE = int(emb_batch)
+        if refresh_chunk_batch := os.getenv("WUCHAT_REFRESH_CHUNK_BATCH_SIZE"):
+            self.REFRESH_CHUNK_BATCH_SIZE = int(refresh_chunk_batch)
+        if refresh_emb_batch := os.getenv("WUCHAT_REFRESH_EMBEDDING_BATCH_SIZE"):
+            self.REFRESH_EMBEDDING_BATCH_SIZE = int(refresh_emb_batch)
         
         # Streamlit
         if host := os.getenv("WUCHAT_STREAMLIT_HOST"):

@@ -11,18 +11,11 @@ services:
     # On Linux, this allows container to access services on host machine
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    # GPU support - enabled by default
-    # The application will auto-detect GPU and fallback to CPU if unavailable
+    # GPU support - controlled via ENABLE_GPU in .env file
+    # Use ./docker-compose-wrapper.sh instead of docker compose (reads ENABLE_GPU from .env)
+    # Set ENABLE_GPU=true in .env to enable GPU support
     # Note: Requires nvidia-container-toolkit and NVIDIA drivers on host
     # Install: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html
-    # If nvidia-container-toolkit is not installed, Docker will error - install it or remove deploy section
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
     environment:
       # LLM Provider (openrouter or vllm)
       - WUCHAT_LLM_PROVIDER=${WUCHAT_LLM_PROVIDER:-openrouter}
@@ -55,6 +48,12 @@ services:
       - WUCHAT_RERANKER_DEVICE=${WUCHAT_RERANKER_DEVICE:-auto}
       - WUCHAT_USE_RERANKER_MODEL=${WUCHAT_USE_RERANKER_MODEL:-true}
       - WUCHAT_RERANKER_TOP_K=${WUCHAT_RERANKER_TOP_K:-50}
+      
+      # Batch processing configuration (for 8GB RAM systems)
+      - WUCHAT_CHUNK_BATCH_SIZE=${WUCHAT_CHUNK_BATCH_SIZE:-200}
+      - WUCHAT_EMBEDDING_BATCH_SIZE=${WUCHAT_EMBEDDING_BATCH_SIZE:-64}
+      - WUCHAT_REFRESH_CHUNK_BATCH_SIZE=${WUCHAT_REFRESH_CHUNK_BATCH_SIZE:-100}
+      - WUCHAT_REFRESH_EMBEDDING_BATCH_SIZE=${WUCHAT_REFRESH_EMBEDDING_BATCH_SIZE:-32}
     
     volumes:
       # Mount documents folder (set DOCS_HOST_PATH in .env to your host documents folder)

@@ -1,0 +1,14 @@
+# GPU Support Override for docker-compose.yml
+# This file is automatically used when ENABLE_GPU=true in .env
+# Usage: docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+
+services:
+  wuchat-rag:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+

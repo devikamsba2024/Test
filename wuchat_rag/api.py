@@ -284,23 +284,41 @@ def refresh_index() -> Dict[str, str]:
         current_file_count = len(current_files)
         
         # Get count of indexed files (from actual index, not tracking variables)
+        # For large indexes (200k+ chunks), we need to get all chunks to count unique source files
+        # ChromaDB's get() without limit returns all chunks, but may be slow for very large collections
         try:
-            all_indexed = vs.collection.get(limit=100000)
+            total_chunks = vs.collection.count()
+            logger.debug(f"Total chunks in index: {total_chunks}")
+            
+            # For very large collections, get all chunks (no limit)
+            # This may take a moment but ensures accurate file count
+            if total_chunks > 100000:
+                logger.info(f"Large index detected ({total_chunks} chunks), fetching all chunks to count unique files...")
+            
+            # Get all chunks - ChromaDB's get() without limit returns all
+            # Note: This may be memory-intensive for very large indexes, but necessary for accuracy
+            all_indexed = vs.collection.get()
             indexed_source_files = set()
             if all_indexed.get("metadatas"):
                 for meta in all_indexed["metadatas"]:
                     if meta and meta.get("source_file"):
                         indexed_source_files.add(meta["source_file"])
             indexed_file_count = len(indexed_source_files)
-        except Exception:
+            
+            logger.info(
+                f"Index contains {indexed_file_count} unique source files "
+                f"(from {len(all_indexed.get('ids', []))} total chunks, collection reports {total_chunks} chunks)"
+            )
+        except Exception as e:
+            logger.warning(f"Error getting indexed file count: {e}")
             indexed_file_count = 0
         
-        # Check if documents changed OR if index is incomplete
-        # This handles the case where rebuild stopped early but tracking info was updated
+        # Check if documents changed (new files, deleted files, or updated files)
+        # Refresh index only processes new/changed files, not incomplete indexes
+        # For incomplete indexes, use rebuild index instead
         documents_changed = _check_documents_changed()
-        index_incomplete = indexed_file_count < current_file_count
         
-        if not documents_changed and not index_incomplete:
+        if not documents_changed:
             count = vs.count()
             # Clear operation status (no work needed)
             _index_operation_status = {
@@ -314,75 +332,9 @@ def refresh_index() -> Dict[str, str]:
                 "message": f"No changes detected. Current chunks: {count}"
             }
         
-        # Log if index is incomplete (rebuild likely stopped early)
-        if index_incomplete:
-            missing_count = current_file_count - indexed_file_count
-            logger.warning(
-                f"Index is incomplete: {indexed_file_count} files indexed but {current_file_count} files exist "
-                f"({missing_count} files missing). This may indicate a previous rebuild stopped early."
-            )
-        
-        # Determine if we should do full rebuild or incremental refresh
-        # Strategy: If many files changed (>50 files or >30% of total), use full rebuild for better reliability
-        
-        # Decide: use full rebuild for large changes, incremental for small changes
-        should_rebuild = False
-        if indexed_file_count == 0:
-            should_rebuild = True
-            logger.info("Index is empty, using full rebuild instead of incremental refresh")
-        elif current_file_count > 0:
-            # Calculate file count change
-            file_count_change = abs(current_file_count - indexed_file_count)
-            change_percentage = (file_count_change / max(current_file_count, indexed_file_count, 1)) * 100
-            
-            # For incomplete indexes (missing files), prefer incremental refresh - it's faster and handles missing files correctly
-            # Only use rebuild for incomplete indexes if change is very large (>100 files AND >50% change)
-            if index_incomplete:
-                # For incomplete indexes, use more lenient thresholds to prefer incremental refresh
-                if file_count_change > 100 and change_percentage > 50:
-                    should_rebuild = True
-                    logger.info(
-                        f"Index is incomplete with very large change ({file_count_change} files, {change_percentage:.1f}% change), "
-                        f"using full rebuild for better reliability"
-                    )
-                else:
-                    should_rebuild = False
-                    logger.info(
-                        f"Index is incomplete ({indexed_file_count}/{current_file_count} files indexed, "
-                        f"{file_count_change} files missing, {change_percentage:.1f}% change). "
-                        f"Using incremental refresh to add missing files (faster and preserves existing data)."
-                    )
-            else:
-                # For other changes (new files, updates), use standard thresholds
-                if file_count_change > 50 or change_percentage > 30:
-                    should_rebuild = True
-                    logger.info(
-                        f"Large change detected ({file_count_change} files, {change_percentage:.1f}% change), "
-                        f"using full rebuild instead of incremental refresh for better reliability"
-                    )
-        
-        if should_rebuild:
-            # Use full rebuild for large changes - more reliable and actually faster
-            logger.info("Performing full rebuild (more reliable for large changes)...")
-            _index_operation_status["progress_message"] = "Performing full rebuild..."
-            _index_operation_status["operation_type"] = "rebuild"
-            _vector_store, _embedding_model = build_index(force_rebuild=True)
-            _rag_pipeline = None
-            count = _vector_store.count()
-            _update_indexed_files_info()
-            # Clear operation status
-            _index_operation_status = {
-                "in_progress": False,
-                "operation_type": None,
-                "started_at": None,
-                "progress_message": None
-            }
-            return {
-                "status": "success",
-                "message": f"Index rebuilt with {count} document chunks"
-            }
-        
-        logger.info("Documents changed, performing incremental index update (small change)...")
+        # Refresh index only handles new/changed files, not incomplete indexes
+        # If index is incomplete, user should use rebuild index instead
+        logger.info("Documents changed, performing incremental index update (new/changed files only)...")
         _index_operation_status["progress_message"] = "Performing incremental refresh..."
         
         # Get current indexed files from vector store
@@ -529,9 +481,9 @@ def refresh_index() -> Dict[str, str]:
                     
                     logger.info(f"Processing file: {file_path_obj.name} ({len(chunks)} chunks)...")
                     
-                    # Process chunks in smaller batches to avoid memory issues
-                    chunk_batch_size = 50  # Smaller batches for very large files
-                    embedding_batch_size = 16  # Even smaller for embeddings
+                    # Process chunks in batches (configurable for memory efficiency)
+                    chunk_batch_size = settings.REFRESH_CHUNK_BATCH_SIZE  # Configurable (default: 100 for 8GB RAM)
+                    embedding_batch_size = settings.REFRESH_EMBEDDING_BATCH_SIZE  # Configurable (default: 32 for 8GB RAM)
                     
                     for i in range(0, len(chunks), chunk_batch_size):
                         batch_chunks = chunks[i:i + chunk_batch_size]
