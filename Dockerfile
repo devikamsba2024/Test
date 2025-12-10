@@ -45,6 +45,7 @@ COPY --from=builder /usr/local/bin /usr/local/bin
 COPY wuchat_rag/ ./wuchat_rag/
 COPY app_streamlit.py .
 COPY api_server.py .
+COPY start_services.sh .
 
 # Create directories for data and vector store
 RUN mkdir -p /app/data /app/chroma_db && \
@@ -67,7 +68,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
 
 # Run both FastAPI and Streamlit services
 # FastAPI on port 8501, Streamlit on port 8502
-CMD ["sh", "-c", "streamlit run app_streamlit.py --server.port=8502 --server.address=0.0.0.0 --server.headless=true & uvicorn api_server:app --host 0.0.0.0 --port 8501 --timeout-keep-alive 75 --timeout-graceful-shutdown 30 --log-level $(echo ${WUCHAT_LOG_LEVEL:-info} | tr '[:upper:]' '[:lower:]')"]
+CMD ["./start_services.sh"]
 
 
 

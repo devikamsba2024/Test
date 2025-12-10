@@ -11,10 +11,18 @@ services:
     # On Linux, this allows container to access services on host machine
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    # GPU support - controlled via ENABLE_GPU environment variable
-    # Set ENABLE_GPU=true in .env to enable GPU support
-    # Note: Requires nvidia-docker2 and NVIDIA drivers on host
-    # See DEPLOYMENT.md for GPU setup instructions
+    # GPU support - enabled by default
+    # The application will auto-detect GPU and fallback to CPU if unavailable
+    # Note: Requires nvidia-container-toolkit and NVIDIA drivers on host
+    # Install: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html
+    # If nvidia-container-toolkit is not installed, Docker will error - install it or remove deploy section
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     environment:
       # LLM Provider (openrouter or vllm)
       - WUCHAT_LLM_PROVIDER=${WUCHAT_LLM_PROVIDER:-openrouter}
