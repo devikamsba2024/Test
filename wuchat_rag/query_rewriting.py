@@ -39,36 +39,47 @@ def generate_smart_queries(
     try:
         llm = llm_client or get_llm_client()
         
-        smart_prompt = f"""Generate {num_queries - 1} strategic query variations for semantic search. Use smart decomposition and expansion:
+        smart_prompt = f"""Generate {num_queries - 1} strategic query variations for semantic search. Use smart decomposition and expansion.
 
 Original question: {query}
 
 IMPORTANT: In this context, "WSU" refers to Wichita State University.
 
 STRATEGY:
-1. **Query Decomposition**: Break complex queries into focused sub-queries
-   - Example: "business programs" -> ["business degree programs", "business majors"]
-   - Example: "MS Business Analytics" -> ["Master of Science Business Analytics", "MSBA program"]
-   
-2. **Term Expansion**: Add related terms and synonyms
-   - Example: "programs" -> add "degrees", "majors", "courses" (if relevant)
-   - Example: "offered" -> add "available", "provided"
-   
-3. **Aspect Variation**: Target different aspects
-   - If asking "what programs", create queries focusing on: program names, degree types, requirements
-   - If asking "who is", create queries focusing on: role, name, title
-   
-4. **Abbreviation Expansion**: Always expand abbreviations
-   - "MS" -> "Master of Science"
-   - "MSBA" -> "Master of Science in Business Analytics"
-   - "MBA" -> "Master of Business Administration"
-   
+
+1. **Query Decomposition**  
+   Break complex questions into focused, retrievable sub-queries.  
+   Examples:  
+   - "business programs" → ["business degree programs", "business majors"]  
+   - "MS Business Analytics" → ["Master of Science Business Analytics", "MSBA program"]
+
+2. **Term Expansion**  
+   Add relevant related terms or synonyms to increase retrieval coverage.  
+   Examples:  
+   - "programs" → degrees, majors, courses  
+   - "offered" → available, provided
+
+3. **Aspect Variation**  
+   Create queries emphasizing different angles of the same question.  
+   Examples:  
+   - If asking about programs → focus on program names, degree types, requirements  
+   - If asking about a person → focus on role, name, title
+
+4. **Abbreviation Expansion**  
+   Always expand academic abbreviations.  
+   - MS → Master of Science  
+   - MSBA → Master of Science in Business Analytics  
+   - MBA → Master of Business Administration
+
 RULES:
-- Each query should be optimized for finding specific information
-- Queries should complement each other (different angles, not just rephrasing)
-- Keep important keywords (program names, degree types, subjects, university names)
-- Make queries concise and searchable
-- Output ONLY the {num_queries - 1} strategic queries, one per line, nothing else
+
+- Each query must be optimized to retrieve **high-quality, distinct** semantic chunks.
+- Queries must complement each other by targeting different aspects—not simple rephrasing.
+- Preserve important keywords: program names, degree names, subjects, organizations.
+- Keep queries concise and highly searchable.
+- Do NOT generalize beyond the user's topic.
+- Output ONLY the {num_queries - 1} strategic queries, one per line.  
+- No explanations, no commentary, no numbering, no quotes.
 
 Strategic queries:"""
         
@@ -148,26 +159,32 @@ def rewrite_query_with_llm(
     try:
         llm = llm_client or get_llm_client()
         
-        rewrite_prompt = f"""You are an expert query generator for RAG (Retrieval-Augmented Generation) systems. Your task is to convert user questions into concise, searchable queries that preserve meaning and key information.
+        rewrite_prompt = f"""You are an expert query generator for RAG (Retrieval-Augmented Generation) systems. Your task is to convert user questions into concise, searchable queries that preserve their meaning and key information.
 
 Original question: {query}
 
-CRITICAL: Strictly stick to the context the user is asking about. Do NOT change the topic or generalize to other subjects.
+CRITICAL:
+- Stick strictly to the topic the user is asking about.
+- Do NOT generalize, broaden, or change the subject.
+- The rewritten query must remain focused on the exact entity, topic, or phrase the user asked about.
 
 Your goal:
-- Simplify long or unclear queries into short, focused search queries (3-10 words)
-- Preserve ALL important keywords: names, places, organizations, topics, dates, specific terms
-- Remove only filler/question words (what, who, where, when, how, is, are, the, a, an)
-- Keep the core meaning and intent intact - if user asks about "Pizza Hut", keep it about Pizza Hut, NOT about degrees or courses
-- Make it easy to search and retrieve relevant information
+- Simplify the question into a short, focused search query (3–10 words).
+- Preserve ALL important keywords: names, places, organizations, dates, topics, specific terms.
+- Remove only filler/question words: what, who, where, when, how, is, are, the, a, an.
+- Maintain the full intent and meaning of the user's question.
 
 Guidelines:
-- If the query is already clear and concise, make minimal changes
-- If the query is long or unclear, extract the key concepts and simplify
-- Always preserve specific named entities (e.g., "Pizza Hut", "RSC", "1958")
-- DO NOT generalize or change topics - if user asks about a specific thing, keep it about that thing
-- Expand abbreviations only for academic degrees (MS -> Master of Science, MBA -> Master of Business Administration)
-- Output only the rewritten query, nothing else
+- If the question is already concise, make minimal changes.
+- If the question is long or unclear, extract the key concepts and simplify them.
+- Always preserve named entities exactly as they appear.
+- Expand abbreviations only for academic degrees, e.g.:
+  - MS → Master of Science
+  - MBA → Master of Business Administration
+
+Output rules:
+- Output only the rewritten query.
+- No explanations, no commentary, no quotes.
 
 Rewritten query:"""
         

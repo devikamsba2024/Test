@@ -58,9 +58,9 @@ class Settings:
     # Retrieval configuration
     MAX_RETRIEVED_CHUNKS: int = 20  # Increased to capture more relevant chunks including program listings
     RETRIEVAL_SCORE_THRESHOLD: float = 0.3  # Filter chunks with combined_score < 0.3 before reranking
-    USE_QUERY_EXPANSION: bool = True  # Enable query expansion for better retrieval
-    USE_HYBRID_SEARCH: bool = True  # Try multiple retrieval strategies
-    USE_QUERY_REWRITING: bool = True  # Use LLM to rewrite queries for better retrieval
+    USE_QUERY_EXPANSION: bool = False  # Disabled: Use queries as-is (no expansion)
+    USE_HYBRID_SEARCH: bool = True  # Enable hybrid semantic + BM25 search
+    USE_QUERY_REWRITING: bool = False  # Disabled: Use queries as-is (no rewriting)
     USE_RERANKING: bool = True  # Use reranking to improve result quality
     
     # Security limits

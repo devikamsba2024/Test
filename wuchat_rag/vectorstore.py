@@ -387,16 +387,25 @@ class ChromaVectorStore:
         chunk_data: Dict[str, Dict[str, Any]] = {}
         
         if semantic_results["ids"] and semantic_results["ids"][0]:
+            logger.debug(f"Semantic search retrieved {len(semantic_results['ids'][0])} chunks")
             for i, chunk_id in enumerate(semantic_results["ids"][0]):
                 distance = semantic_results["distances"][0][i] if semantic_results["distances"] else 1.0
                 similarity = max(0.0, 1.0 - distance)
                 
                 if similarity >= score_threshold:
+                    metadata = semantic_results["metadatas"][0][i] if semantic_results["metadatas"] else {}
+                    source_file = metadata.get("source_file", "unknown")
+                    chunk_index = metadata.get("chunk_index", 0)
                     semantic_scores[chunk_id] = similarity
                     chunk_data[chunk_id] = {
-                        "metadata": semantic_results["metadatas"][0][i] if semantic_results["metadatas"] else {},
+                        "metadata": metadata,
                         "document": semantic_results["documents"][0][i] if semantic_results["documents"] else ""
                     }
+                    logger.debug(f"  [Semantic] Chunk {chunk_id}: {source_file} (chunk {chunk_index}) - similarity: {similarity:.4f}")
+                else:
+                    metadata = semantic_results["metadatas"][0][i] if semantic_results["metadatas"] else {}
+                    source_file = metadata.get("source_file", "unknown")
+                    logger.debug(f"  [Semantic] Chunk {chunk_id}: {source_file} - similarity: {similarity:.4f} (below threshold {score_threshold})")
         
         # Strategy 2: BM25 keyword search (if enabled and query text provided)
         # Use pre-computed BM25 results if provided (to avoid running BM25 multiple times)
@@ -412,11 +421,15 @@ class ChromaVectorStore:
             
             # Normalize BM25 scores to 0-1 range and add chunk data to chunk_data
             if bm25_results:
+                logger.debug(f"BM25 search retrieved {len(bm25_results)} chunks")
                 max_bm25 = max(score for _, score, _, _ in bm25_results) if bm25_results else 1.0
                 if max_bm25 > 0:
                     for chunk_id, score, metadata, document_text in bm25_results:
                         normalized_score = score / max_bm25  # Normalize to 0-1
                         bm25_scores[chunk_id] = normalized_score
+                        source_file = metadata.get("source_file", "unknown") if metadata else "unknown"
+                        chunk_index = metadata.get("chunk_index", 0) if metadata else 0
+                        logger.debug(f"  [BM25] Chunk {chunk_id}: {source_file} (chunk {chunk_index}) - raw_score: {score:.4f}, normalized: {normalized_score:.4f}")
                         # Add chunk data to chunk_data dictionary (so we don't need to fetch later)
                         if chunk_id not in chunk_data:
                             chunk_data[chunk_id] = {
@@ -662,29 +675,9 @@ def build_index(
     if failed_batches:
         logger.warning(f"Failed to index {len(failed_batches)} batches: {failed_batches}")
     
-    # Validate that all source files were indexed
-    if chunks_indexed > 0:
-        # Get all indexed source files
-        all_results = vector_store.collection.get(limit=100000)
-        indexed_source_files = set()
-        if all_results.get('metadatas'):
-            for meta in all_results['metadatas']:
-                if meta and 'source_file' in meta:
-                    indexed_source_files.add(meta['source_file'])
-        
-        indexed_file_count = len(indexed_source_files)
-        missing_files = set(source_file_counts.keys()) - indexed_source_files
-        
-        logger.info(f"Index validation: {indexed_file_count}/{expected_file_count} source files indexed")
-        
-        if missing_files:
-            logger.warning(f"Missing {len(missing_files)} source files from index:")
-            for missing_file in sorted(missing_files)[:10]:  # Show first 10
-                logger.warning(f"  - {missing_file} ({source_file_counts[missing_file]} chunks expected)")
-            if len(missing_files) > 10:
-                logger.warning(f"  ... and {len(missing_files) - 10} more files")
-        else:
-            logger.info("✓ All source files successfully indexed!")
+    # Note: Validation is skipped here - it will be done during refresh_index if needed
+    # This avoids expensive validation after every rebuild (especially for large indexes)
+    logger.info(f"Index build complete: {chunks_indexed} chunks indexed from {expected_file_count} source files")
     
     return vector_store, embedding_model
 

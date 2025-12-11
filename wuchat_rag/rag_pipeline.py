@@ -18,10 +18,7 @@ from .security import (
     create_safe_system_prompt,
     sanitize_for_logging
 )
-from .query_enhancement import enhance_query_for_retrieval, create_query_variations
-from .query_rewriting import rewrite_query_with_llm, generate_paraphrased_queries
 from .reranking import (
-    rerank_with_reciprocal_rank_fusion,
     rerank_with_keyword_boost,
     rerank_with_best_method,
     extract_keywords_from_query
@@ -116,130 +113,61 @@ class RAGPipeline:
                 num_chunks_retrieved=0
             )
         
-        # Extract keywords for hybrid search
+        # Extract keywords for hybrid search (for reranking)
         keywords = extract_keywords_from_query(sanitized_query)
         logger.debug(f"Extracted keywords: {keywords}")
         
-        # Optional: LLM-based query rewriting
-        rewritten_query = sanitized_query
-        if settings.USE_QUERY_REWRITING:
-            rewritten_query = rewrite_query_with_llm(
-                sanitized_query,
-                llm_client=self.llm_client,
-                use_rewriting=settings.USE_QUERY_REWRITING
-            )
+        # Use single query directly (no rewriting or expansion)
+        query = sanitized_query
         
-        # Prepare queries for retrieval
-        # Strategy: Multiple semantic queries (paraphrased) + Enhanced BM25 query
-        
-        # For semantic search: Generate 2 smart queries using strategic decomposition and expansion
-        # This is more efficient and targeted than simple paraphrasing
-        if settings.USE_QUERY_REWRITING:
-            from .query_rewriting import generate_smart_queries
-            semantic_queries = generate_smart_queries(
-                rewritten_query if rewritten_query != sanitized_query else sanitized_query,
-                llm_client=self.llm_client,
-                num_queries=2  # Reduced from 3 to 2 for efficiency
-            )
-        else:
-            semantic_queries = [sanitized_query]
-        
-        # For BM25 keyword search: Use enhanced query with smart synonym expansion
-        # If user says "degree", add "programs" (and vice versa)
-        bm25_query = enhance_query_for_retrieval(
-            semantic_queries[0],  # Use first semantic query as base
-            use_expansion=settings.USE_QUERY_EXPANSION
-        ) if settings.USE_QUERY_EXPANSION else semantic_queries[0]
-        
-        logger.debug(f"Query processing: {sanitize_for_logging(sanitized_query)}")
-        logger.debug(f"Semantic queries ({len(semantic_queries)}): {[sanitize_for_logging(q) for q in semantic_queries]}")
-        if bm25_query != semantic_queries[0]:
-            logger.debug(f"BM25 query (with synonyms): {sanitize_for_logging(bm25_query)}")
+        logger.debug(f"Query: {sanitize_for_logging(query)}")
         
         # Detect list queries to adjust retrieval strategy
         query_lower = sanitized_query.lower()
         is_list_query = any(word in query_lower for word in ['list', 'what are', 'show me', 'which', 'name some', 'tell me about', 'some of'])
         
-        # Set final retrieval count (exact number we want)
+        # Set final retrieval count
         # Normal query: 40 chunks, List query: 60 chunks
         final_retrieval_k = settings.MAX_RETRIEVED_CHUNKS * 3 if is_list_query else settings.MAX_RETRIEVED_CHUNKS * 2
-        
-        # For individual queries, retrieve slightly more to account for deduplication
-        # With 3 semantic queries + 1 BM25, we need some buffer for RRF deduplication
-        # Retrieve k per query, which gives us ~3k-4k chunks before deduplication
-        # After RRF and deduplication, we'll get approximately k chunks
         retrieval_k = final_retrieval_k
         
-        # Strategy: Multiple semantic queries + BM25 with enhanced query
-        retrieval_results = []
-        
-        # Run BM25 search ONCE (same query for all semantic queries)
-        # This avoids running BM25 3 times with identical queries
-        # Retrieve k chunks (not k * 2) to reduce over-retrieval
+        # Strategy: Single semantic query + BM25 (hybrid search)
+        # Run BM25 search first (pre-compute for reuse)
         bm25_results = None
         if settings.USE_HYBRID_SEARCH:
             try:
                 from wuchat_rag.vectorstore import BM25_AVAILABLE
                 if BM25_AVAILABLE:
-                    bm25_results = self.vector_store._bm25_search(bm25_query, k=retrieval_k)
-                    logger.debug(f"BM25 search (run once): {len(bm25_results) if bm25_results else 0} results")
+                    bm25_results = self.vector_store._bm25_search(query, k=retrieval_k)
+                    logger.debug(f"BM25 search: {len(bm25_results) if bm25_results else 0} results")
             except Exception as e:
                 logger.warning(f"BM25 search failed: {e}")
                 bm25_results = None
         
-        # Retrieve with each paraphrased semantic query
-        for semantic_query in semantic_queries:
-            query_embedding = self.embedding_model.embed([semantic_query])[0]
-            retrieved = self.vector_store.retrieve(
-                query_embedding=query_embedding,  # Clean paraphrased query for semantic search
-                k=retrieval_k,
-                score_threshold=settings.RETRIEVAL_SCORE_THRESHOLD,
-                query_text=bm25_query,  # Enhanced query for BM25 keyword search (same for all)
-                use_bm25=settings.USE_HYBRID_SEARCH,
-                precomputed_bm25_results=bm25_results  # Pass pre-computed BM25 results
-            )
-            if retrieved:
-                retrieval_results.append(retrieved)
+        # Single semantic search with hybrid BM25
+        query_embedding = self.embedding_model.embed([query])[0]
+        retrieved = self.vector_store.retrieve(
+            query_embedding=query_embedding,
+            k=retrieval_k,
+            score_threshold=settings.RETRIEVAL_SCORE_THRESHOLD,
+            query_text=query,  # Same query for BM25
+            use_bm25=settings.USE_HYBRID_SEARCH,
+            precomputed_bm25_results=bm25_results
+        )
         
-        # If no results from paraphrased queries, try original as fallback
-        if not retrieval_results:
-            query_embedding_original = self.embedding_model.embed([sanitized_query])[0]
-            retrieved_original = self.vector_store.retrieve(
-                query_embedding=query_embedding_original,
-                k=retrieval_k,
-                score_threshold=settings.RETRIEVAL_SCORE_THRESHOLD,
-                query_text=bm25_query,
-                use_bm25=settings.USE_HYBRID_SEARCH,
-                precomputed_bm25_results=bm25_results  # Reuse pre-computed BM25 results
-            )
-            if retrieved_original:
-                retrieval_results.append(retrieved_original)
-        
-        # Combine and rerank results
-        if not retrieval_results:
-            retrieved = []
-        elif len(retrieval_results) == 1:
-            retrieved = retrieval_results[0]
-        else:
-            # Use RRF reranking for multiple result sets
-            if settings.USE_RERANKING:
-                retrieved = rerank_with_reciprocal_rank_fusion(retrieval_results)
-                logger.debug(f"RRF reranking applied to {len(retrieval_results)} result sets")
-            else:
-                # Simple combination: merge and deduplicate
-                all_retrieved = {}
-                for result_set in retrieval_results:
-                    for chunk, score in result_set:
-                        chunk_id = f"{chunk.source_file}_{chunk.chunk_index}"
-                        if chunk_id not in all_retrieved or score > all_retrieved[chunk_id][1]:
-                            all_retrieved[chunk_id] = (chunk, score)
-                retrieved = list(all_retrieved.values())
-                retrieved.sort(key=lambda x: x[1], reverse=True)
+        logger.debug(f"Retrieved {len(retrieved)} chunks with single query hybrid search")
         
         # Limit to final retrieval count (40 for normal, 60 for list queries)
         if retrieved:
+            logger.debug(f"Before limiting: {len(retrieved)} chunks retrieved")
             retrieved = retrieved[:final_retrieval_k]
-            logger.debug(f"Limited results to {len(retrieved)} chunks (final_retrieval_k={final_retrieval_k})")
+            logger.debug(f"After limiting to {final_retrieval_k}: {len(retrieved)} chunks")
+            
+            # Debug: Show which documents chunks came from
+            doc_counts = {}
+            for chunk, score in retrieved:
+                doc_counts[chunk.source_file] = doc_counts.get(chunk.source_file, 0) + 1
+            logger.debug(f"Retrieved chunks from {len(doc_counts)} documents: {dict(sorted(doc_counts.items(), key=lambda x: x[1], reverse=True))}")
         
         # Semantic reranking with model (or keyword boost fallback)
         if settings.USE_RERANKING and retrieved:
@@ -247,6 +175,8 @@ class RAGPipeline:
             # Dynamically set reranker top K based on available chunks
             # This ensures we rerank all chunks, not just a fixed number
             reranker_top_k = min(settings.RERANKER_TOP_K, len(retrieved))
+            logger.debug(f"Before reranking: {len(retrieved)} chunks")
+            retrieved_before_rerank = [(chunk.source_file, chunk.chunk_index, score) for chunk, score in retrieved[:reranker_top_k]]
             retrieved = rerank_with_best_method(
                 query=sanitized_query,
                 chunks=retrieved,
@@ -254,6 +184,15 @@ class RAGPipeline:
                 top_k=reranker_top_k
             )
             logger.debug(f"Semantic reranking applied (model or keyword boost) - reranked {reranker_top_k} chunks")
+            
+            # Debug: Show reranking results
+            if retrieved:
+                logger.debug(f"After reranking: {len(retrieved)} chunks")
+                doc_counts_after = {}
+                for chunk, score in retrieved[:10]:  # Top 10 after reranking
+                    doc_counts_after[chunk.source_file] = doc_counts_after.get(chunk.source_file, 0) + 1
+                    logger.debug(f"  [{score:.4f}] {chunk.source_file} (chunk {chunk.chunk_index})")
+                logger.debug(f"Top chunks after reranking from {len(doc_counts_after)} documents: {dict(sorted(doc_counts_after.items(), key=lambda x: x[1], reverse=True))}")
         
         # Ensure document diversity for list queries
         # For queries asking for lists, ensure we get chunks from list-heavy documents
@@ -340,9 +279,20 @@ class RAGPipeline:
                 logger.info(f"Added {len(adjacent_chunks)} adjacent chunks from relevant documents")
         
         # Limit to top k results after reranking and adjacent chunk inclusion
+        logger.debug(f"Before final limit ({settings.MAX_RETRIEVED_CHUNKS}): {len(retrieved)} chunks available")
         retrieved = retrieved[:settings.MAX_RETRIEVED_CHUNKS]
         
         logger.info(f"Retrieved {len(retrieved)} chunks after {len(retrieval_results)} retrieval strategies, reranking, and adjacent chunk inclusion")
+        
+        # Debug: Show final chunks being sent to LLM with document breakdown
+        if retrieved:
+            final_doc_counts = {}
+            logger.debug("=== FINAL CHUNKS SENT TO LLM ===")
+            for idx, (chunk, score) in enumerate(retrieved, 1):
+                final_doc_counts[chunk.source_file] = final_doc_counts.get(chunk.source_file, 0) + 1
+                chunk_preview = chunk.text[:100].replace('\n', ' ') if chunk.text else ""
+                logger.debug(f"  {idx}. [{score:.4f}] {chunk.source_file} (chunk {chunk.chunk_index}): {chunk_preview}...")
+            logger.debug(f"=== Chunks by document: {dict(sorted(final_doc_counts.items(), key=lambda x: x[1], reverse=True))} ===")
         
         if not retrieved:
             logger.info("No relevant chunks found for query")
@@ -385,12 +335,23 @@ class RAGPipeline:
         
         logger.info(f"Retrieved {len(retrieved)} chunks for query")
         
+        # Debug: Show context summary
+        logger.debug(f"Context built from {len(context_parts)} chunks, total length: {len(context)} characters")
+        context_doc_counts = {}
+        for chunk, _ in retrieved:
+            context_doc_counts[chunk.source_file] = context_doc_counts.get(chunk.source_file, 0) + 1
+        logger.debug(f"Context contains chunks from {len(context_doc_counts)} documents: {dict(sorted(context_doc_counts.items(), key=lambda x: x[1], reverse=True))}")
+        
         # Security: Create hardened system prompt
         safe_prompt = create_safe_system_prompt(
             context=context,
             user_query=sanitized_query,
             top_chunk_source_url=top_chunk_source_url
         )
+        
+        # Debug: Show prompt summary (first 500 chars to avoid logging huge prompts)
+        logger.debug(f"LLM prompt length: {len(safe_prompt)} characters")
+        logger.debug(f"LLM prompt preview (first 500 chars): {safe_prompt[:500]}...")
         
         # Generate answer using LLM
         try:
@@ -402,6 +363,7 @@ class RAGPipeline:
             )
             
             logger.info(f"Generated answer (length: {len(answer)})")
+            logger.debug(f"LLM answer: {answer[:200]}..." if len(answer) > 200 else f"LLM answer: {answer}")
             
             return RAGResponse(
                 answer=answer,
