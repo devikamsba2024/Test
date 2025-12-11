@@ -282,7 +282,7 @@ class RAGPipeline:
         logger.debug(f"Before final limit ({settings.MAX_RETRIEVED_CHUNKS}): {len(retrieved)} chunks available")
         retrieved = retrieved[:settings.MAX_RETRIEVED_CHUNKS]
         
-        logger.info(f"Retrieved {len(retrieved)} chunks after {len(retrieval_results)} retrieval strategies, reranking, and adjacent chunk inclusion")
+        logger.info(f"Retrieved {len(retrieved)} chunks after single query hybrid search, reranking, and adjacent chunk inclusion")
         
         # Debug: Show final chunks being sent to LLM with document breakdown
         if retrieved:

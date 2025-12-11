@@ -106,7 +106,7 @@ def get_folder_processing_status():
         folder_files = {}  # folder_path -> {files: set, indexed: set}
         
         for file_path in docs_root.rglob("*"):
-            if file_path.is_file() and file_path.suffix.lower() in (".md", ".pdf"):
+            if file_path.is_file() and file_path.suffix.lower() == ".md":
                 try:
                     rel_path = file_path.relative_to(docs_root)
                     source_file = safe_filename(str(rel_path).replace("/", "_"))
@@ -199,7 +199,7 @@ def get_dashboard_stats():
             doc_files = []
             for root, dirs, files in os.walk(docs_root):
                 for file in files:
-                    if file.endswith((".md", ".pdf")):
+                    if file.endswith(".md"):
                         doc_files.append(os.path.join(root, file))
             stats["documents_in_repo"] = len(doc_files)
     except Exception as e:
@@ -369,7 +369,7 @@ def display_dashboard():
                     st.warning(f"⚠️ **{folder_display}**: {indexed}/{total} files ({percentage:.0f}% processed)")
                 st.progress(percentage / 100)
             with col2:
-                st.metric("", f"{percentage:.0f}%")
+                st.metric("Progress", f"{percentage:.0f}%", label_visibility="collapsed")
             
             # Show file details in expandable section
             with st.expander(f"{indent}  📄 View files in **{folder_display_name}**"):

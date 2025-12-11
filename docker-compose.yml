@@ -54,6 +54,9 @@ services:
       - WUCHAT_EMBEDDING_BATCH_SIZE=${WUCHAT_EMBEDDING_BATCH_SIZE:-64}
       - WUCHAT_REFRESH_CHUNK_BATCH_SIZE=${WUCHAT_REFRESH_CHUNK_BATCH_SIZE:-100}
       - WUCHAT_REFRESH_EMBEDDING_BATCH_SIZE=${WUCHAT_REFRESH_EMBEDDING_BATCH_SIZE:-32}
+      
+      # CORS configuration (optional, defaults to allow all origins)
+      - WUCHAT_CORS_ORIGINS=${WUCHAT_CORS_ORIGINS:-*}
     
     volumes:
       # Mount documents folder (set DOCS_HOST_PATH in .env to your host documents folder)

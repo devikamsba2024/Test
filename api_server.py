@@ -291,14 +291,19 @@ async def startup_event():
 app.add_middleware(LoggingMiddleware)
 
 # CORS configuration - allow requests from frontend
+# For development: allow all origins (use specific origins in production)
+# Set WUCHAT_CORS_ORIGINS env var to restrict origins (comma-separated)
+cors_origins_env = os.getenv("WUCHAT_CORS_ORIGINS", "")
+if cors_origins_env:
+    # Use specific origins from environment variable
+    allow_origins = [origin.strip() for origin in cors_origins_env.split(",")]
+else:
+    # Default: allow all origins for development (accessible from network)
+    allow_origins = ["*"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",  # React/Next.js default
-        "http://127.0.0.1:3000",  # Alternative localhost
-        # Add production origins here when deploying
-        # "https://your-frontend-domain.com",
-    ],
+    allow_origins=allow_origins,
     allow_credentials=True,
     allow_methods=["*"],  # Allow all HTTP methods (GET, POST, etc.)
     allow_headers=["*"],  # Allow all headers

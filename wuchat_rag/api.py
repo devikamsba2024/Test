@@ -57,10 +57,14 @@ def _get_document_files_info(docs_folder: Optional[Path] = None) -> Tuple[int, s
     if not docs_folder.exists():
         return 0, set(), {}
     
-    # Find all Markdown and PDF files recursively
+    # Find all Markdown files recursively (PDF support removed for now)
     md_files = set(docs_folder.rglob("*.md"))
-    pdf_files = set(docs_folder.rglob("*.pdf"))
-    all_files = md_files | pdf_files
+    all_files = md_files
+    
+    # Debug: Log file types detected
+    logger.debug(f"File detection: {len(md_files)} .md files found")
+    if md_files:
+        logger.debug(f"Markdown files: {[str(f.relative_to(docs_folder) if f.is_relative_to(docs_folder) else f) for f in list(md_files)[:5]]}")
     
     # Get modification times for all files
     file_mtimes = {}
@@ -454,7 +458,7 @@ def refresh_index() -> Dict[str, str]:
                     
                     chunks = []
                     
-                    # Load and chunk this file only
+                    # Load and chunk this file only (only .md files supported for now)
                     if file_path_obj.suffix.lower() == '.md':
                         text, source_url = load_markdown(file_path_obj)
                         chunks = chunk_text_markdown(
@@ -464,16 +468,8 @@ def refresh_index() -> Dict[str, str]:
                             source_file=source_file,
                             source_url=source_url
                         )
-                    elif file_path_obj.suffix.lower() == '.pdf':
-                        text, source_url = load_pdf(file_path_obj)
-                        chunks = chunk_text_pdf(
-                            text=text,
-                            chunk_size=settings.CHUNK_SIZE,
-                            chunk_overlap=settings.CHUNK_OVERLAP,
-                            source_file=source_file
-                        )
                     else:
-                        logger.warning(f"Skipping unsupported file type: {file_path_str}")
+                        logger.debug(f"Skipping unsupported file type: {file_path_str} (only .md files are supported)")
                         continue
                     
                     if not chunks:
@@ -529,22 +525,27 @@ def refresh_index() -> Dict[str, str]:
         
         count = vs.count()
         
-        # Validate that all expected files were indexed
-        # Get all current files from filesystem
-        _, current_files, _ = _get_document_files_info()
-        from .security import safe_filename
-        expected_source_files = set()
-        for file_path in current_files:
-            try:
-                rel_path = file_path.relative_to(settings.DOCS_ROOT)
-                source_file = safe_filename(str(rel_path).replace("/", "_"))
-            except ValueError:
-                source_file = safe_filename(file_path.name)
-            expected_source_files.add(source_file)
-        
-        # Get all indexed source files
+        # Validate index completeness (only when refresh_index is called)
+        # Check for new documents or changes to existing documents
+        _index_operation_status["progress_message"] = "Validating index completeness..."
         try:
-            all_results = vs.collection.get(limit=100000)
+            # Get all current files from filesystem
+            _, current_files, _ = _get_document_files_info()
+            from .security import safe_filename
+            expected_source_files = set()
+            for file_path in current_files:
+                try:
+                    rel_path = file_path.relative_to(settings.DOCS_ROOT)
+                    source_file = safe_filename(str(rel_path).replace("/", "_"))
+                except ValueError:
+                    source_file = safe_filename(file_path.name)
+                expected_source_files.add(source_file)
+            
+            # Get all indexed source files (check all chunks for accuracy)
+            total_chunks = vs.collection.count()
+            if total_chunks > 100000:
+                logger.info(f"Large index detected ({total_chunks} chunks), fetching all chunks for validation...")
+            all_results = vs.collection.get()  # Get ALL chunks for accurate validation
             indexed_source_files = set()
             if all_results.get('metadatas'):
                 for meta in all_results['metadatas']:
@@ -555,15 +556,38 @@ def refresh_index() -> Dict[str, str]:
             expected_file_count = len(expected_source_files)
             missing_files = expected_source_files - indexed_source_files
             
+            # Calculate what was actually processed in this refresh
+            processed_source_files = set()
+            if new_files:
+                for file_path_str in new_files:
+                    file_path_obj = Path(file_path_str)
+                    try:
+                        rel_path = file_path_obj.relative_to(settings.DOCS_ROOT)
+                        source_file = safe_filename(str(rel_path).replace("/", "_"))
+                        processed_source_files.add(source_file)
+                    except ValueError:
+                        processed_source_files.add(safe_filename(file_path_obj.name))
+            
+            # Files that are truly missing (not just being processed)
+            truly_missing = missing_files - processed_source_files
+            
             logger.info(f"Index validation: {indexed_file_count}/{expected_file_count} source files indexed")
             
-            if missing_files:
-                logger.warning(f"Missing {len(missing_files)} source files from index:")
-                for missing_file in sorted(list(missing_files))[:10]:  # Show first 10
+            if new_files or updated_files:
+                # Show what was processed in this refresh
+                if new_files:
+                    logger.info(f"✓ Processed {len(new_files)} new file(s) in this refresh")
+                if updated_files:
+                    logger.info(f"✓ Updated {len(updated_files)} modified file(s) in this refresh")
+            
+            if truly_missing:
+                # Files that should be indexed but aren't (may need rebuild)
+                logger.warning(f"Found {len(truly_missing)} source files not in index (may need rebuild):")
+                for missing_file in sorted(list(truly_missing))[:10]:  # Show first 10
                     logger.warning(f"  - {missing_file}")
-                if len(missing_files) > 10:
-                    logger.warning(f"  ... and {len(missing_files) - 10} more files")
-            else:
+                if len(truly_missing) > 10:
+                    logger.warning(f"  ... and {len(truly_missing) - 10} more files")
+            elif not missing_files:
                 logger.info("✓ All source files successfully indexed!")
         except Exception as e:
             logger.warning(f"Could not validate index completeness: {e}")
