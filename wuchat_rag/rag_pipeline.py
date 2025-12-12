@@ -239,11 +239,65 @@ class RAGPipeline:
                 return source_url
             return None
         
+        def find_source_file_for_url(source_url: str) -> Optional[str]:
+            """Find the correct source_file (filename) for a given source_url by querying the vector store.
+            
+            Uses a sample-based approach for efficiency - queries a limited number of chunks
+            that likely contain the URL.
+            
+            Args:
+                source_url: The source URL to look up
+                
+            Returns:
+                The source_file (filename) that corresponds to this URL, or None if not found
+            """
+            if not source_url:
+                return None
+            
+            try:
+                # Use a more efficient approach: query chunks that contain the URL
+                # Search for chunks with the URL in their text (sample-based for performance)
+                logger.debug(f"Looking up source_file for URL: {source_url}")
+                
+                # Try to find chunks containing this URL by searching document text
+                # Use a reasonable limit to avoid performance issues
+                search_limit = 1000  # Sample up to 1000 chunks for URL matching
+                all_results = self.vector_store.collection.get(limit=search_limit)
+                
+                if all_results and all_results.get("documents") and all_results.get("metadatas"):
+                    from collections import Counter
+                    source_file_counts = Counter()
+                    
+                    # Check each chunk's text for the source URL
+                    source_pattern = f"Source: {source_url}"
+                    for i, doc_text in enumerate(all_results["documents"]):
+                        # Check if this chunk contains the source URL
+                        if source_pattern in doc_text or source_url in doc_text:
+                            metadata = all_results["metadatas"][i] if i < len(all_results["metadatas"]) else {}
+                            source_file = metadata.get("source_file")
+                            if source_file:
+                                source_file_counts[source_file] += 1
+                    
+                    # Return the most common source_file for this URL
+                    if source_file_counts:
+                        most_common = source_file_counts.most_common(1)[0]
+                        logger.info(f"Found source_file '{most_common[0]}' for URL '{source_url}' ({most_common[1]} occurrences)")
+                        return most_common[0]
+                    else:
+                        logger.debug(f"No chunks found with URL '{source_url}' in sampled chunks")
+            except Exception as e:
+                logger.warning(f"Error finding source_file for URL '{source_url}': {e}")
+            
+            return None
+        
         # Since chunks are sorted by score (highest first), first chunk has highest score
         # Extract source URL from first chunk (most relevant)
         if retrieved:
             first_chunk, _ = retrieved[0]
             top_chunk_source_url = extract_source_url(first_chunk.text)
+        
+        # Build a cache of URL -> source_file mappings to avoid repeated queries
+        url_to_source_file_cache = {}
         
         for chunk, similarity_score in retrieved:
             context_parts.append(chunk.text)
@@ -251,8 +305,26 @@ class RAGPipeline:
             # Extract source URL from chunk text
             chunk_source_url = extract_source_url(chunk.text)
             
+            # Find the correct source_file that matches this source_url
+            # Use cache to avoid repeated queries for the same URL
+            correct_source_file = chunk.source_file  # Default to chunk's source_file
+            if chunk_source_url:
+                if chunk_source_url not in url_to_source_file_cache:
+                    # Query vector store to find correct source_file for this URL
+                    found_source_file = find_source_file_for_url(chunk_source_url)
+                    url_to_source_file_cache[chunk_source_url] = found_source_file or chunk.source_file
+                
+                correct_source_file = url_to_source_file_cache[chunk_source_url]
+                
+                # Log if there's a mismatch
+                if correct_source_file != chunk.source_file:
+                    logger.info(
+                        f"Corrected source_file: '{chunk.source_file}' -> '{correct_source_file}' "
+                        f"for URL '{chunk_source_url}'"
+                    )
+            
             sources.append(SourceMetadata(
-                source_file=chunk.source_file,
+                source_file=correct_source_file,
                 chunk_index=chunk.chunk_index,
                 page_number=chunk.page_number,
                 similarity_score=round(similarity_score, 3),

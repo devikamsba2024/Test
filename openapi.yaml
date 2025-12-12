@@ -1,0 +1,585 @@
+openapi: 3.0.3
+info:
+  title: WuChat RAG API
+  description: REST API for WuChat RAG question-answering system with document indexing and retrieval
+  version: 1.0.0
+  contact:
+    name: WuChat RAG Support
+
+servers:
+  - url: http://localhost:8501
+    description: Local development server
+  - url: https://api.example.com
+    description: Production server
+
+tags:
+  - name: Health
+    description: Health check endpoints
+  - name: Questions
+    description: Question answering endpoints
+  - name: Index
+    description: Document index management
+  - name: Auto-Refresh
+    description: Auto-refresh configuration
+
+paths:
+  /:
+    get:
+      tags:
+        - Health
+      summary: Root endpoint
+      description: Basic health check endpoint
+      operationId: root
+      responses:
+        '200':
+          description: Service information
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  service:
+                    type: string
+                    example: WuChat RAG API
+                  status:
+                    type: string
+                    example: running
+                  version:
+                    type: string
+                    example: "1.0.0"
+
+  /health:
+    get:
+      tags:
+        - Health
+      summary: Health check
+      description: Simple health check endpoint
+      operationId: health
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: healthy
+
+  /api/status:
+    get:
+      tags:
+        - Health
+        - Index
+      summary: Get API status
+      description: Get detailed API status including GPU information and index statistics
+      operationId: getApiStatus
+      responses:
+        '200':
+          description: API status information
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ready
+                  service:
+                    type: string
+                    example: WuChat RAG API
+                  version:
+                    type: string
+                    example: "1.0.0"
+                  timeout_info:
+                    type: object
+                    properties:
+                      keep_alive:
+                        type: string
+                        example: "75 seconds"
+                      max_request_time:
+                        type: string
+                        example: "90 seconds"
+                      note:
+                        type: string
+                        example: "Requests may take 15-30 seconds to process"
+                  gpu:
+                    type: object
+                    properties:
+                      cuda_available:
+                        type: boolean
+                      gpu_count:
+                        type: integer
+                      current_device:
+                        type: integer
+                      gpu_name:
+                        type: string
+                      gpu_memory_gb:
+                        type: number
+                      message:
+                        type: string
+                      error:
+                        type: string
+        '500':
+          description: Error getting status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/ask:
+    post:
+      tags:
+        - Questions
+      summary: Ask a question (frontend format)
+      description: Answer a question using the RAG pipeline. Accepts frontend-compatible request format.
+      operationId: askQuestion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AskRequest'
+            example:
+              q: "What are the admission requirements for WSU?"
+              user_id: "user123"
+              session_id: "session456"
+      responses:
+        '200':
+          description: Successful response with answer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AskResponse'
+        '400':
+          description: Invalid request (empty query, too long, etc.)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/answer:
+    post:
+      tags:
+        - Questions
+      summary: Answer a question
+      description: Answer a question using the RAG pipeline (alternative endpoint)
+      operationId: answerQuestion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnswerRequest'
+            example:
+              query: "What are the admission requirements for WSU?"
+      responses:
+        '200':
+          description: Successful response with answer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnswerResponse'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/status:
+    get:
+      tags:
+        - Index
+      summary: Get index status
+      description: Get the current status of the document index
+      operationId: getIndexStatus
+      responses:
+        '200':
+          description: Index status information
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatusResponse'
+        '500':
+          description: Error getting status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/refresh:
+    post:
+      tags:
+        - Index
+      summary: Refresh index
+      description: Refresh the document index (adds new documents if found). Runs in background for large document sets.
+      operationId: refreshIndex
+      responses:
+        '200':
+          description: Refresh operation started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IndexResponse'
+        '500':
+          description: Error starting refresh
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/rebuild:
+    post:
+      tags:
+        - Index
+      summary: Rebuild index
+      description: Rebuild the document index from scratch
+      operationId: rebuildIndex
+      parameters:
+        - name: force
+          in: query
+          description: Force rebuild even if index exists
+          required: false
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Rebuild operation result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IndexResponse'
+        '500':
+          description: Error rebuilding index
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/index-operation-status:
+    get:
+      tags:
+        - Index
+      summary: Get index operation status
+      description: Get status of any ongoing index operation (rebuild or refresh)
+      operationId: getIndexOperationStatus
+      responses:
+        '200':
+          description: Operation status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IndexOperationStatus'
+
+  /api/auto-refresh/status:
+    get:
+      tags:
+        - Auto-Refresh
+      summary: Get auto-refresh status
+      description: Get current auto-refresh status and interval
+      operationId: getAutoRefreshStatus
+      responses:
+        '200':
+          description: Auto-refresh status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutoRefreshStatus'
+
+  /api/auto-refresh/toggle:
+    post:
+      tags:
+        - Auto-Refresh
+      summary: Toggle auto-refresh
+      description: Enable or disable auto-refresh
+      operationId: toggleAutoRefresh
+      parameters:
+        - name: enabled
+          in: query
+          description: Enable or disable auto-refresh
+          required: true
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Auto-refresh status updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutoRefreshToggleResponse'
+
+  /api/auto-refresh/interval:
+    post:
+      tags:
+        - Auto-Refresh
+      summary: Set auto-refresh interval
+      description: Set the auto-refresh interval in seconds
+      operationId: setAutoRefreshInterval
+      parameters:
+        - name: interval
+          in: query
+          description: Interval in seconds (10-3600)
+          required: true
+          schema:
+            type: integer
+            minimum: 10
+            maximum: 3600
+      responses:
+        '200':
+          description: Interval updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutoRefreshIntervalResponse'
+        '400':
+          description: Invalid interval value
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  schemas:
+    AskRequest:
+      type: object
+      required:
+        - q
+      properties:
+        q:
+          type: string
+          description: The question/query to answer
+          example: "What are the admission requirements for WSU?"
+        user_id:
+          type: string
+          nullable: true
+          description: Optional user identifier
+          example: "user123"
+        session_id:
+          type: string
+          nullable: true
+          description: Optional session identifier
+          example: "session456"
+        context:
+          type: object
+          nullable: true
+          description: Optional context dictionary
+
+    AnswerRequest:
+      type: object
+      required:
+        - query
+      properties:
+        query:
+          type: string
+          description: The question/query to answer
+          example: "What are the admission requirements for WSU?"
+
+    SourceMetadata:
+      type: object
+      properties:
+        source_file:
+          type: string
+          description: Name of the source document file
+          example: "admissions_Admissions-Undergraduate-Incoming-Freshmen.md"
+        chunk_index:
+          type: integer
+          description: Index of the chunk within the document
+          example: 2
+        page_number:
+          type: integer
+          nullable: true
+          description: Page number (for PDFs)
+        similarity_score:
+          type: number
+          format: float
+          description: Similarity score of the chunk
+          example: 0.526
+        text_snippet:
+          type: string
+          description: First 200 characters of the chunk for preview
+          example: "Source: https://www.wichita.edu/admissions/..."
+        source_url:
+          type: string
+          nullable: true
+          description: Source URL extracted from the chunk
+          example: "https://www.wichita.edu/admissions/undergraduate/index.php"
+
+    AskResponse:
+      type: object
+      properties:
+        answer:
+          type: string
+          description: The generated answer to the question
+          example: "As an Arkansas resident considering applying to Wichita State University..."
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/SourceMetadata'
+          description: List of source chunks used to generate the answer
+        query:
+          type: string
+          description: The original query
+          example: "What are the admission requirements for WSU?"
+        num_chunks_retrieved:
+          type: integer
+          description: Number of chunks retrieved and used
+          example: 7
+        user_id:
+          type: string
+          nullable: true
+          description: User identifier from request
+        session_id:
+          type: string
+          nullable: true
+          description: Session identifier from request
+
+    AnswerResponse:
+      type: object
+      properties:
+        answer:
+          type: string
+          description: The generated answer to the question
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/SourceMetadata'
+          description: List of source chunks used to generate the answer
+        query:
+          type: string
+          description: The original query
+        num_chunks_retrieved:
+          type: integer
+          description: Number of chunks retrieved and used
+
+    StatusResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          description: Status of the index
+          enum:
+            - ready
+            - empty
+            - error
+          example: "ready"
+        num_chunks:
+          type: integer
+          nullable: true
+          description: Number of chunks in the index
+          example: 1234
+        docs_root:
+          type: string
+          nullable: true
+          description: Path to documents folder
+          example: "/app/data"
+        error:
+          type: string
+          nullable: true
+          description: Error message if status is error
+
+    IndexResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          description: Status of the operation
+          enum:
+            - success
+            - processing
+            - error
+          example: "success"
+        message:
+          type: string
+          description: Status message
+          example: "Index initialized with 1234 document chunks"
+
+    IndexOperationStatus:
+      type: object
+      properties:
+        in_progress:
+          type: boolean
+          description: Whether an operation is currently in progress
+          example: false
+        operation_type:
+          type: string
+          nullable: true
+          description: Type of operation (rebuild or refresh)
+          enum:
+            - rebuild
+            - refresh
+        started_at:
+          type: number
+          format: float
+          nullable: true
+          description: Timestamp when operation started
+        progress_message:
+          type: string
+          nullable: true
+          description: Current progress message
+        elapsed_seconds:
+          type: number
+          format: float
+          nullable: true
+          description: Elapsed time in seconds
+
+    AutoRefreshStatus:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          description: Whether auto-refresh is enabled
+          example: false
+        interval_seconds:
+          type: integer
+          description: Auto-refresh interval in seconds
+          example: 30
+
+    AutoRefreshToggleResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          example: "success"
+        enabled:
+          type: boolean
+          description: New auto-refresh status
+        message:
+          type: string
+          example: "Auto-refresh enabled"
+
+    AutoRefreshIntervalResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          example: "success"
+        interval_seconds:
+          type: integer
+          description: New interval in seconds
+        message:
+          type: string
+          example: "Auto-refresh interval set to 60 seconds"
+
+    ErrorResponse:
+      type: object
+      properties:
+        detail:
+          type: string
+          description: Error message
+          example: "Query cannot be empty"
+
