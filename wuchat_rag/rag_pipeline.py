@@ -35,6 +35,7 @@ class SourceMetadata:
     page_number: Optional[int] = None
     similarity_score: float = 0.0
     text_snippet: str = ""  # First 200 chars for preview
+    source_url: Optional[str] = None  # Source URL extracted from chunk text
 
 
 @dataclass
@@ -122,13 +123,9 @@ class RAGPipeline:
         
         logger.debug(f"Query: {sanitize_for_logging(query)}")
         
-        # Detect list queries to adjust retrieval strategy
-        query_lower = sanitized_query.lower()
-        is_list_query = any(word in query_lower for word in ['list', 'what are', 'show me', 'which', 'name some', 'tell me about', 'some of'])
-        
-        # Set final retrieval count
-        # Normal query: 40 chunks, List query: 60 chunks
-        final_retrieval_k = settings.MAX_RETRIEVED_CHUNKS * 3 if is_list_query else settings.MAX_RETRIEVED_CHUNKS * 2
+        # Set final retrieval count (same for all queries)
+        # Retrieve 2x MAX_RETRIEVED_CHUNKS to have enough candidates for reranking
+        final_retrieval_k = settings.MAX_RETRIEVED_CHUNKS * 2
         retrieval_k = final_retrieval_k
         
         # Strategy: Single semantic query + BM25 (hybrid search)
@@ -145,7 +142,8 @@ class RAGPipeline:
                 bm25_results = None
         
         # Single semantic search with hybrid BM25
-        query_embedding = self.embedding_model.embed([query])[0]
+        # Use is_query=True to apply query prefix for BGE models
+        query_embedding = self.embedding_model.embed([query], is_query=True)[0]
         retrieved = self.vector_store.retrieve(
             query_embedding=query_embedding,
             k=retrieval_k,
@@ -157,7 +155,7 @@ class RAGPipeline:
         
         logger.debug(f"Retrieved {len(retrieved)} chunks with single query hybrid search")
         
-        # Limit to final retrieval count (40 for normal, 60 for list queries)
+        # Limit to final retrieval count
         if retrieved:
             logger.debug(f"Before limiting: {len(retrieved)} chunks retrieved")
             retrieved = retrieved[:final_retrieval_k]
@@ -194,95 +192,11 @@ class RAGPipeline:
                     logger.debug(f"  [{score:.4f}] {chunk.source_file} (chunk {chunk.chunk_index})")
                 logger.debug(f"Top chunks after reranking from {len(doc_counts_after)} documents: {dict(sorted(doc_counts_after.items(), key=lambda x: x[1], reverse=True))}")
         
-        # Ensure document diversity for list queries
-        # For queries asking for lists, ensure we get chunks from list-heavy documents
-        if is_list_query and retrieved:
-            # Identify list-heavy documents (e.g., Degree-Programs.md)
-            list_documents = ['Degree-Programs', 'programs', 'listing']
-            
-            # Separate chunks from list documents vs others
-            list_chunks = [r for r in retrieved if any(doc in r[0].source_file for doc in list_documents)]
-            other_chunks = [r for r in retrieved if not any(doc in r[0].source_file for doc in list_documents)]
-            
-            # Target: 5-10 chunks from list documents (enough for representative sample)
-            target_list_chunks = min(10, max(5, len(list_chunks)))  # Aim for 5-10, but don't exceed available
-            
-            # If we have list chunks, prioritize them
-            if list_chunks:
-                # Take up to target_list_chunks from list documents
-                selected_list_chunks = sorted(list_chunks, key=lambda x: x[1], reverse=True)[:target_list_chunks]
-                
-                # Fill remaining slots with other chunks
-                remaining_slots = max(0, settings.MAX_RETRIEVED_CHUNKS - len(selected_list_chunks))
-                selected_other_chunks = sorted(other_chunks, key=lambda x: x[1], reverse=True)[:remaining_slots]
-                
-                # Combine: list chunks first (they're more relevant for list queries)
-                retrieved = selected_list_chunks + selected_other_chunks
-                
-                logger.debug(
-                    f"Document diversity applied for list query: "
-                    f"{len(selected_list_chunks)} list chunks, {len(selected_other_chunks)} other chunks"
-                )
-        
-        # Document-level retrieval: Include adjacent chunks for relevant documents
-        # When chunk 0 (or early chunks) from a document is retrieved, also include adjacent chunks
-        if retrieved:
-            adjacent_chunks = []
-            processed_docs = set()  # Track documents we've already processed
-            
-            for chunk, score in retrieved[:settings.MAX_RETRIEVED_CHUNKS]:  # Only check top chunks
-                doc_key = chunk.source_file
-                
-                # Only process if this is chunk 0 or chunk 1 (header/early content)
-                # and we haven't processed this document yet
-                if chunk.chunk_index <= 1 and doc_key not in processed_docs:
-                    processed_docs.add(doc_key)
-                    
-                    # For chunk 0, include chunk 1 (and maybe chunk 2)
-                    # For chunk 1, include chunk 2
-                    adjacent_indices = []
-                    if chunk.chunk_index == 0:
-                        adjacent_indices = [1, 2]  # Include next 2 chunks
-                    elif chunk.chunk_index == 1:
-                        adjacent_indices = [2]  # Include next chunk
-                    
-                    # Fetch adjacent chunks
-                    for adj_idx in adjacent_indices:
-                        adj_chunk = self.vector_store.get_chunk_by_index(doc_key, adj_idx)
-                        if adj_chunk:
-                            # Give adjacent chunks a slightly lower score (80% of original)
-                            # but still high enough to be considered
-                            adj_score = score * 0.8
-                            adjacent_chunks.append((adj_chunk, adj_score))
-                            logger.debug(
-                                f"Added adjacent chunk {adj_idx} from {doc_key} "
-                                f"(original chunk {chunk.chunk_index} score: {score:.3f})"
-                            )
-            
-            # Add adjacent chunks to retrieved list
-            if adjacent_chunks:
-                # Combine and deduplicate
-                existing_chunk_ids = {
-                    f"{chunk.source_file}_{chunk.chunk_index}" 
-                    for chunk, _ in retrieved
-                }
-                
-                for adj_chunk, adj_score in adjacent_chunks:
-                    adj_id = f"{adj_chunk.source_file}_{adj_chunk.chunk_index}"
-                    if adj_id not in existing_chunk_ids:
-                        retrieved.append((adj_chunk, adj_score))
-                        existing_chunk_ids.add(adj_id)
-                        logger.debug(f"Added adjacent chunk {adj_chunk.chunk_index} from {adj_chunk.source_file}")
-                
-                # Re-sort by score after adding adjacent chunks
-                retrieved.sort(key=lambda x: x[1], reverse=True)
-                logger.info(f"Added {len(adjacent_chunks)} adjacent chunks from relevant documents")
-        
-        # Limit to top k results after reranking and adjacent chunk inclusion
+        # Limit to top k results after reranking
         logger.debug(f"Before final limit ({settings.MAX_RETRIEVED_CHUNKS}): {len(retrieved)} chunks available")
         retrieved = retrieved[:settings.MAX_RETRIEVED_CHUNKS]
         
-        logger.info(f"Retrieved {len(retrieved)} chunks after single query hybrid search, reranking, and adjacent chunk inclusion")
+        logger.info(f"Retrieved {len(retrieved)} chunks after single query hybrid search and reranking")
         
         # Debug: Show final chunks being sent to LLM with document breakdown
         if retrieved:
@@ -312,24 +226,39 @@ class RAGPipeline:
         sources = []
         top_chunk_source_url = None
         
+        def extract_source_url(text: str) -> Optional[str]:
+            """Extract source URL from chunk text."""
+            if not text:
+                return None
+            source_pattern = r'Source:\s*(https?://[^\s\)]+|www\.[^\s\)]+)'
+            source_match = re.search(source_pattern, text, re.IGNORECASE)
+            if source_match:
+                source_url = source_match.group(1)
+                if source_url.startswith('www.'):
+                    source_url = 'https://' + source_url
+                return source_url
+            return None
+        
+        # Since chunks are sorted by score (highest first), first chunk has highest score
+        # Extract source URL from first chunk (most relevant)
+        if retrieved:
+            first_chunk, _ = retrieved[0]
+            top_chunk_source_url = extract_source_url(first_chunk.text)
+        
         for chunk, similarity_score in retrieved:
             context_parts.append(chunk.text)
+            
+            # Extract source URL from chunk text
+            chunk_source_url = extract_source_url(chunk.text)
+            
             sources.append(SourceMetadata(
                 source_file=chunk.source_file,
                 chunk_index=chunk.chunk_index,
                 page_number=chunk.page_number,
                 similarity_score=round(similarity_score, 3),
-                text_snippet=chunk.text[:200] + "..." if len(chunk.text) > 200 else chunk.text
+                text_snippet=chunk.text[:200] + "..." if len(chunk.text) > 200 else chunk.text,
+                source_url=chunk_source_url
             ))
-            
-            # Extract source URL from top chunk (first chunk) for insufficient context cases
-            if top_chunk_source_url is None and chunk.text:
-                source_pattern = r'Source:\s*(https?://[^\s\)]+|www\.[^\s\)]+)'
-                source_match = re.search(source_pattern, chunk.text, re.IGNORECASE)
-                if source_match:
-                    top_chunk_source_url = source_match.group(1)
-                    if top_chunk_source_url.startswith('www.'):
-                        top_chunk_source_url = 'https://' + top_chunk_source_url
         
         context = settings.CONTEXT_SEPARATOR.join(context_parts)
         

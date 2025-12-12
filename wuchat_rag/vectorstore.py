@@ -6,7 +6,8 @@ Provides functions to build the index, refresh it, and retrieve relevant chunks.
 import logging
 from collections import defaultdict
 from pathlib import Path
-from typing import List, Optional, Tuple, Dict, Any
+from typing import List, Optional, Tuple, Dict, Any, Union
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 try:
     import chromadb
@@ -77,10 +78,15 @@ class EmbeddingModel:
             self.model_name = model_name
             logger.info(f"✓ Successfully loaded embedding model: {model_name}")
             
+            # Detect if this is a BGE model (benefits from instruction prefixes)
+            self.is_bge_model = "bge" in model_name.lower()
+            
             # Log model info
             if hasattr(self.model, 'get_sentence_embedding_dimension'):
                 dim = self.model.get_sentence_embedding_dimension()
                 logger.info(f"  Model dimension: {dim}")
+                if self.is_bge_model:
+                    logger.info(f"  BGE model detected - will use instruction prefixes for optimal performance")
         except Exception as e:
             logger.error(f"Failed to load embedding model '{model_name}': {e}")
             logger.error(
@@ -90,13 +96,19 @@ class EmbeddingModel:
             )
             raise
     
-    def embed(self, texts: List[str], batch_size: int = 32) -> List[List[float]]:
+    def embed(self, texts: List[str], batch_size: int = 32, is_query: bool = False) -> List[List[float]]:
         """Generate embeddings for a list of texts with batching for memory efficiency.
+        
+        Supports both sequential (default) and parallel batch processing for faster embedding
+        when processing large document sets. Automatically applies instruction prefixes for
+        BGE models to distinguish queries from documents.
         
         Args:
             texts: List of text strings to embed
             batch_size: Number of texts to process in each batch (default: 32)
                        Reduce if running out of memory, increase for faster processing
+            is_query: If True, applies query prefix (for BGE models). If False, applies content prefix.
+                     Default: False (for document content)
             
         Returns:
             List of embedding vectors (each is a list of floats)
@@ -104,11 +116,32 @@ class EmbeddingModel:
         if not texts:
             return []
         
-        # Process in batches to avoid memory issues with large document sets
+        # Apply instruction prefixes for BGE models
+        if self.is_bge_model:
+            prefix = settings.EMBEDDING_QUERY_PREFIX if is_query else settings.EMBEDDING_CONTENT_PREFIX
+            if prefix:
+                texts = [f"{prefix}{text}" for text in texts]
+        
+        # Check if parallel processing is enabled
+        if settings.ENABLE_PARALLEL_EMBEDDING:
+            return self._embed_parallel(texts, batch_size)
+        else:
+            return self._embed_sequential(texts, batch_size)
+    
+    def _embed_sequential(self, texts: List[str], batch_size: int) -> List[List[float]]:
+        """Generate embeddings sequentially (one batch at a time).
+        
+        Args:
+            texts: List of text strings to embed
+            batch_size: Number of texts per batch
+            
+        Returns:
+            List of embedding vectors
+        """
         all_embeddings = []
         total_batches = (len(texts) + batch_size - 1) // batch_size
         
-        logger.info(f"Generating embeddings for {len(texts)} texts in {total_batches} batches (batch_size={batch_size})")
+        logger.info(f"Generating embeddings for {len(texts)} texts in {total_batches} batches (batch_size={batch_size}, sequential)")
         
         for i in range(0, len(texts), batch_size):
             batch = texts[i:i + batch_size]
@@ -124,6 +157,64 @@ class EmbeddingModel:
                 raise
         
         logger.info(f"✓ Generated {len(all_embeddings)} embeddings successfully")
+        return all_embeddings
+    
+    def _embed_parallel(self, texts: List[str], batch_size: int) -> List[List[float]]:
+        """Generate embeddings in parallel (multiple batches simultaneously).
+        
+        Uses ThreadPoolExecutor to process multiple batches concurrently for faster
+        embedding generation, especially useful for large document sets.
+        
+        Args:
+            texts: List of text strings to embed
+            batch_size: Number of texts per batch
+            
+        Returns:
+            List of embedding vectors
+        """
+        # Split texts into batches
+        batches = [texts[i:i + batch_size] for i in range(0, len(texts), batch_size)]
+        total_batches = len(batches)
+        max_workers = settings.EMBEDDING_PARALLEL_WORKERS
+        
+        logger.info(f"Generating embeddings for {len(texts)} texts in {total_batches} batches "
+                   f"(batch_size={batch_size}, parallel with {max_workers} workers)")
+        
+        # Pre-allocate list to maintain order (use list of None, will be replaced)
+        all_embeddings: List[Optional[List[float]]] = [None] * len(texts)
+        
+        def encode_batch(batch_idx: int, batch: List[str]) -> Tuple[int, List[List[float]]]:
+            """Encode a single batch and return its index and embeddings."""
+            try:
+                batch_embeddings = self.model.encode(batch, show_progress_bar=False)
+                # Convert numpy array to list of lists
+                return batch_idx, [emb.tolist() for emb in batch_embeddings]
+            except Exception as e:
+                logger.error(f"Error generating embeddings for batch {batch_idx + 1}: {e}")
+                raise
+        
+        # Process batches in parallel
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            # Submit all batches to thread pool
+            future_to_batch = {
+                executor.submit(encode_batch, idx, batch): idx
+                for idx, batch in enumerate(batches)
+            }
+            
+            # Collect results as they complete (maintain order)
+            completed = 0
+            for future in as_completed(future_to_batch):
+                batch_idx, batch_embeddings = future.result()
+                start_idx = batch_idx * batch_size
+                end_idx = start_idx + len(batch_embeddings)
+                all_embeddings[start_idx:end_idx] = batch_embeddings
+                completed += 1
+                logger.debug(f"Completed batch {batch_idx + 1}/{total_batches} ({completed}/{total_batches} total)")
+        
+        # Remove any None values (shouldn't happen, but safety check)
+        all_embeddings = [emb for emb in all_embeddings if emb is not None]
+        
+        logger.info(f"✓ Generated {len(all_embeddings)} embeddings successfully (parallel processing)")
         return all_embeddings
 
 
@@ -203,6 +294,7 @@ class ChromaVectorStore:
                 "page_number": chunk.page_number if chunk.page_number else "",
                 "start_char": chunk.start_char if chunk.start_char else "",
                 "end_char": chunk.end_char if chunk.end_char else "",
+                "headings": ",".join(chunk.headings) if chunk.headings else "",  # Store headings as comma-separated string
             }
             for chunk in chunks
         ]
@@ -625,8 +717,8 @@ def build_index(
     logger.info(f"Generating embeddings for {len(chunks)} chunks in batches...")
     
     # Process in batches to avoid memory issues with large document sets
-    batch_size = 100  # Process 100 chunks at a time
-    embedding_batch_size = 32  # Smaller batch for embeddings
+    batch_size = settings.CHUNK_BATCH_SIZE  # Process chunks in batches
+    embedding_batch_size = settings.EMBEDDING_BATCH_SIZE  # Use configurable embedding batch size
     total_batches = (len(chunks) + batch_size - 1) // batch_size
     
     # Track progress and errors

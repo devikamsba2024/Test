@@ -7,7 +7,7 @@ and chunks them with configurable size and overlap.
 import logging
 import re
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple, Tuple
 from dataclasses import dataclass
 
 from .config import settings
@@ -32,30 +32,33 @@ class DocumentChunk:
     page_number: Optional[int] = None
     start_char: Optional[int] = None
     end_char: Optional[int] = None
+    headings: Optional[List[str]] = None  # Heading hierarchy (e.g., ["# Main", "## Section", "### Subsection"])
 
 
 def clean_markdown_text(text: str) -> str:
-    """Convert Markdown to clean, LLM-friendly text while preserving markdown formatting.
+    """Convert Markdown to clean text while preserving formatting but removing newlines.
     
-    This function processes markdown files to create clean, readable text that:
-    - Preserves markdown formatting (headings, emphasis, lists) for better LLM understanding
+    This function processes markdown files to create clean text that:
+    - Preserves markdown formatting (headings, bold, italic, lists) for better LLM understanding
     - Extracts and preserves ONLY the Source URL (removes all other links)
+    - Removes all newlines (converts to spaces)
+    - Removes excessive whitespace
     - Optimizes for embedding models and LLM understanding
-    - Keeps markdown structure to help LLM identify important information
     
     Processing steps:
     - First extracts the Source URL (marked as **Source:** or Source:)
-    - Preserves markdown formatting (headings, bold, italic)
+    - Preserves markdown formatting (headings #, **bold**, *italic*, lists)
     - Removes all links except the Source URL (keeps link text)
+    - Removes all newlines (converts to spaces)
+    - Removes all URLs except Source URL
     - Adds Source URL at the end if found
-    - Preserves list structure and markdown syntax
-    - Removes excessive whitespace
+    - Cleans up excessive whitespace
     
     Args:
         text: Raw markdown content
         
     Returns:
-        Cleaned markdown text optimized for LLM consumption with only Source URL preserved
+        Cleaned text with formatting preserved but newlines removed, only Source URL preserved
     """
     # First, extract Source URL before processing
     source_url = None
@@ -71,14 +74,11 @@ def clean_markdown_text(text: str) -> str:
         if source_url.startswith('www.'):
             source_url = 'https://' + source_url
     
-    # Preserve markdown formatting - only remove links and clean up
     # Remove markdown links [text](url) -> text (keep the text, remove the URL)
     text = re.sub(r'\[([^\]]+)\]\([^\)]+\)', r'\1', text)
     
-    # KEEP markdown emphasis: **bold** and *italic* (preserved for LLM)
-    # (No removal - keeping markdown formatting)
-    
-    # KEEP markdown headings: # Heading (preserved for LLM structure understanding)
+    # PRESERVE markdown headings (# through ######) - keep them
+    # PRESERVE markdown emphasis: **bold** and *italic* - keep them
     # (No removal - keeping markdown formatting)
     
     # Remove horizontal rules (decorative, not semantic)
@@ -89,68 +89,36 @@ def clean_markdown_text(text: str) -> str:
     # Remove markdown images: ![alt](url) -> alt (keep alt text if available)
     text = re.sub(r'!\[([^\]]*)\]\([^\)]+\)', r'\1', text)
     
-    # Clean up the text while preserving markdown structure
-    lines = []
-    for line in text.split('\n'):
-        # Remove excessive whitespace (but preserve markdown syntax)
-        line = line.rstrip()  # Only strip trailing whitespace, keep leading for markdown lists
-        
-        # Skip empty lines (but keep single empty lines for structure)
-        if not line.strip():
-            if lines and lines[-1].strip():  # Don't add multiple empty lines
-                lines.append('')
-            continue
-        
-        # Preserve markdown structure - don't modify headings or lists
-        # Headings already have # markers, lists have - or * or numbers
-        lines.append(line)
-    
-    # Merge list items that span multiple lines
-    # This preserves program listings like "Business Analytics:\n— Master of Science"
-    result = '\n'.join(lines)
-    result = re.sub(
-        r'([A-Za-z][A-Za-z ]+?):\n\s*([—–-]\s+[^\n]+)',
-        r'\1: \2',
-        result,
-        flags=re.MULTILINE
-    )
-    lines = result.split('\n')
-    
-    # Join and clean up multiple spaces
-    result = '\n'.join(lines)
+    # PRESERVE list markers (-, *, •, numbers) - keep them for structure
+    # (No removal - keeping list formatting)
     
     # Remove all URLs except Source URL
     if source_url:
         # Remove all URLs from the text
-        result = re.sub(r'https?://[^\s\)]+', '', result)
-        result = re.sub(r'www\.[^\s\)]+', '', result)
-        # Remove mailto links (keep email addresses without mailto:)
-        result = re.sub(r'mailto:[^\s\)]+', '', result)
+        text = re.sub(r'https?://[^\s\)]+', '', text)
+        text = re.sub(r'www\.[^\s\)]+', '', text)
+        # Remove mailto links
+        text = re.sub(r'mailto:[^\s\)]+', '', text)
         # Remove empty parentheses left behind from URLs
-        result = re.sub(r'\(\s*\)', '', result)
-        result = re.sub(r'\s+\(\)', '', result)  # Remove ' ()' patterns
-        # Clean up resulting double spaces
-        result = re.sub(r'[ \t]+', ' ', result)
-        # Add Source URL at the end if not already present
-        if f'Source: {source_url}' not in result:
-            result = result + f'\n\nSource: {source_url}'
-    else:
-        # No source URL found, just clean up URLs generally
-        # Remove all URLs
-        result = re.sub(r'https?://[^\s\)]+', '', result)
-        result = re.sub(r'www\.[^\s\)]+', '', result)
-        result = re.sub(r'mailto:[^\s\)]+', '', result)
-        # Remove empty parentheses
-        result = re.sub(r'\(\s*\)', '', result)
+        text = re.sub(r'\(\s*\)', '', text)
+        text = re.sub(r'\s+\(\)', '', text)
     
-    # Clean up multiple spaces and newlines
-    result = re.sub(r'[ \t]+', ' ', result)  # Multiple spaces to single
-    result = re.sub(r'\n{3,}', '\n\n', result)  # Multiple newlines to double
+    # Remove all newlines - convert to spaces (preserves formatting but removes line breaks)
+    text = text.replace('\n', ' ')
+    text = text.replace('\r', ' ')
     
-    return result.strip()
+    # Clean up excessive whitespace (but preserve single spaces)
+    text = re.sub(r'[ \t]+', ' ', text)  # Multiple spaces/tabs to single space
+    
+    # Add Source URL at the end if found
+    if source_url:
+        if f'Source: {source_url}' not in text:
+            text = text.strip() + f' Source: {source_url}'
+    
+    return text.strip()
 
 
-def load_markdown(file_path: Path) -> tuple[str, Optional[str]]:
+def load_markdown(file_path: Path, return_raw: bool = False) -> tuple[str, Optional[str]]:
     """Extract and clean text from a Markdown file for optimal LLM consumption.
     
     This function reads markdown files and converts them to clean, structured text
@@ -161,9 +129,13 @@ def load_markdown(file_path: Path) -> tuple[str, Optional[str]]:
     
     Args:
         file_path: Path to Markdown file
+        return_raw: If True, return raw text (with newlines) for header splitting.
+                   If False, return cleaned text (default for backward compatibility).
         
     Returns:
-        Tuple of (cleaned text content, source_url) optimized for LLM/RAG
+        Tuple of (text content, source_url)
+        - If return_raw=True: returns raw text with newlines preserved
+        - If return_raw=False: returns cleaned text optimized for LLM/RAG
         
     Raises:
         ValueError: If file cannot be read
@@ -187,6 +159,11 @@ def load_markdown(file_path: Path) -> tuple[str, Optional[str]]:
             source_url = source_match.group(1)
             if source_url.startswith('www.'):
                 source_url = 'https://' + source_url
+        
+        # Return raw text if requested (for header splitting before cleaning)
+        if return_raw:
+            logger.info(f"Successfully loaded raw Markdown: {file_path.name} ({len(raw_content)} chars)")
+            return raw_content, source_url
         
         # Clean markdown to plain text (best for LLM)
         clean_content = clean_markdown_text(raw_content)
@@ -221,6 +198,12 @@ def load_markdown(file_path: Path) -> tuple[str, Optional[str]]:
                 if source_url.startswith('www.'):
                     source_url = 'https://' + source_url
             
+            # Return raw text if requested (for header splitting before cleaning)
+            if return_raw:
+                logger.warning(f"Loaded Markdown with latin-1 encoding: {file_path.name}")
+                logger.info(f"Successfully loaded raw Markdown: {file_path.name} ({len(raw_content)} chars)")
+                return raw_content, source_url
+            
             clean_content = clean_markdown_text(raw_content)
             
             if not clean_content.strip():
@@ -241,53 +224,191 @@ def load_markdown(file_path: Path) -> tuple[str, Optional[str]]:
         raise ValueError(f"Could not read Markdown file: {file_path}") from e
 
 
+def split_markdown_by_headers(text: str, source_url: Optional[str] = None) -> List[Tuple[str, List[str]]]:
+    """Split markdown text by headers (# through ######) and preserve heading hierarchy.
+    
+    This function splits markdown documents at header boundaries, preserving the heading
+    hierarchy. Each section includes its heading path (e.g., ["# Main", "## Section"]).
+    
+    Args:
+        text: Markdown text to split
+        source_url: Optional source URL to prepend to each section
+        
+    Returns:
+        List of tuples: (section_text, heading_hierarchy)
+        - section_text: Text content of the section (with source URL if provided)
+        - heading_hierarchy: List of headings leading to this section (e.g., ["# Main", "## Section"])
+    """
+    if not text.strip():
+        return []
+    
+    # Extract source URL from beginning of document if not provided
+    extracted_source_url = source_url
+    if not extracted_source_url:
+        source_pattern = r'(?:\*\*)?Source:(?:\*\*)?\s*(https?://[^\s\)\n]+|www\.[^\s\)\n]+)'
+        source_match = re.search(source_pattern, text[:500], re.IGNORECASE)  # Check first 500 chars
+        if source_match:
+            extracted_source_url = source_match.group(1)
+            if extracted_source_url.startswith('www.'):
+                extracted_source_url = 'https://' + extracted_source_url
+    
+    # Pattern to match markdown headers (# through ######)
+    header_pattern = r'^(#{1,6})\s+(.+)$'
+    
+    lines = text.split('\n')
+    sections: List[Tuple[str, List[str]]] = []
+    current_section: List[str] = []
+    current_headings: List[str] = []
+    
+    for line in lines:
+        # Check if this line is a header
+        header_match = re.match(header_pattern, line.strip())
+        
+        if header_match:
+            # Save previous section if it has content
+            if current_section:
+                section_text = '\n'.join(current_section).strip()
+                if section_text:
+                    # Add source URL at the beginning of section if available
+                    if extracted_source_url and f'Source: {extracted_source_url}' not in section_text:
+                        section_text = f'Source: {extracted_source_url}\n\n{section_text}'
+                    sections.append((section_text, current_headings.copy()))
+            
+            # Start new section
+            header_level = len(header_match.group(1))  # Number of # characters
+            header_text = header_match.group(2).strip()
+            full_header = header_match.group(0)  # Full header line with #
+            
+            # Update heading hierarchy based on level
+            # Remove headings at same or deeper level
+            def get_header_level(h: str) -> int:
+                match = re.match(r'^#+', h)
+                return len(match.group()) if match else 0
+            
+            current_headings = [h for h in current_headings if get_header_level(h) < header_level]
+            # Add new heading
+            current_headings.append(full_header)
+            
+            # Start new section with the header
+            current_section = [line]
+        else:
+            # Add line to current section
+            current_section.append(line)
+    
+    # Don't forget the last section
+    if current_section:
+        section_text = '\n'.join(current_section).strip()
+        if section_text:
+            # Add source URL at the beginning of section if available
+            if extracted_source_url and f'Source: {extracted_source_url}' not in section_text:
+                section_text = f'Source: {extracted_source_url}\n\n{section_text}'
+            sections.append((section_text, current_headings.copy()))
+    
+    # If no headers found, return entire text as one section
+    if not sections:
+        section_text = text.strip()
+        if extracted_source_url and f'Source: {extracted_source_url}' not in section_text:
+            section_text = f'Source: {extracted_source_url}\n\n{section_text}'
+        sections.append((section_text, []))
+    
+    return sections
+
+
 def chunk_text_markdown(
     text: str,
     chunk_size: int,
     chunk_overlap: int,
     source_file: str,
-    source_url: Optional[str] = None
+    source_url: Optional[str] = None,
+    is_raw_text: bool = False
 ) -> List[DocumentChunk]:
-    """Chunk Markdown text with optimized strategy for structured content.
+    """Chunk Markdown text using header-based splitting followed by recursive character splitting.
     
-    For Markdown files, uses a strategy optimized for structured content:
-    - Uses larger chunks (Markdown has better structure than PDFs)
-    - Better preserves list items and program listings
-    - Maintains semantic coherence
-    - Adds Source URL to each chunk if available
+    Strategy:
+    1. First split by markdown headers (# through ######) to preserve document structure
+    2. Clean each section (if raw text provided)
+    3. Then apply recursive character splitting within each section
+    4. Preserve heading hierarchy in chunk metadata
+    5. Ensure source URL is available in every chunk
     
     Args:
-        text: Full text to chunk
+        text: Full text to chunk (raw markdown if is_raw_text=True, cleaned if False)
         chunk_size: Target size for each chunk (characters)
         chunk_overlap: Number of characters to overlap between chunks
         source_file: Name of source file for metadata
-        source_url: Optional source URL to add to each chunk
+        source_url: Optional source URL (will be extracted from text if not provided)
+        is_raw_text: If True, text is raw markdown (with newlines). If False, text is already cleaned.
         
     Returns:
-        List of DocumentChunk objects
+        List of DocumentChunk objects with heading hierarchy preserved
     """
-    # For Markdown, use larger chunks (better structure than PDFs)
-    # Increase chunk size by 100% for markdown files (1000 chars instead of 500)
-    # This helps preserve program listings together in comprehensive lists
-    effective_chunk_size = min(int(chunk_size * 2.0), settings.MAX_CHUNK_SIZE)
-    effective_overlap = min(chunk_overlap, effective_chunk_size // 5)  # Reduced overlap for markdown
+    # Step 1: Split by headers first (on raw text if available, otherwise on cleaned text)
+    # Headers need newlines to be detected, so we split before cleaning
+    if is_raw_text:
+        # Split by headers on raw text (with newlines)
+        header_sections = split_markdown_by_headers(text, source_url)
+        # Clean each section after splitting
+        header_sections = [
+            (clean_markdown_text(section_text), headings)
+            for section_text, headings in header_sections
+        ]
+    else:
+        # Text is already cleaned (no newlines), so header splitting won't work well
+        # Fall back to treating entire text as one section
+        header_sections = split_markdown_by_headers(text, source_url)
     
-    # Use the same smart boundary detection but with larger chunks
-    chunks = chunk_text(
-        text=text,
-        chunk_size=effective_chunk_size,
-        chunk_overlap=effective_overlap,
-        source_file=source_file
-    )
+    # Step 2: Apply recursive character splitting to each section
+    effective_chunk_size = min(chunk_size, settings.MAX_CHUNK_SIZE)
+    effective_overlap = min(chunk_overlap, effective_chunk_size // 2)
     
-    # Add Source URL to each chunk if available
-    if source_url:
-        for chunk in chunks:
-            # Add Source URL at the end of chunk text if not already present
-            if f'Source: {source_url}' not in chunk.text:
-                chunk.text = chunk.text + f'\n\nSource: {source_url}'
+    all_chunks: List[DocumentChunk] = []
+    global_chunk_index = 0
     
-    return chunks
+    for section_text, heading_hierarchy in header_sections:
+        if not section_text.strip():
+            continue
+        
+        # Stage 2: Further chunking (if needed)
+        # Only split if section is larger than CHUNK_SIZE
+        # Small sections (< CHUNK_SIZE) are kept as single chunks to avoid over-chunking
+        if len(section_text) > effective_chunk_size:
+            # Apply recursive character splitting to this section
+            section_chunks = chunk_text(
+                text=section_text,
+                chunk_size=effective_chunk_size,
+                chunk_overlap=effective_overlap,
+                source_file=source_file
+            )
+        else:
+            # Section is small enough - keep as single chunk (Stage 2: skip further chunking)
+            section_chunks = [DocumentChunk(
+                text=section_text,
+                source_file=source_file,
+                chunk_index=0,  # Will be updated below
+                headings=heading_hierarchy.copy() if heading_hierarchy else None  # Stage 3: Store heading hierarchy
+            )]
+        
+        # Stage 3: Extract and store heading hierarchy in all chunks
+        # Add heading hierarchy and ensure source URL to each chunk
+        for chunk in section_chunks:
+            # Add headings metadata (if not already set)
+            if chunk.headings is None:
+                chunk.headings = heading_hierarchy.copy() if heading_hierarchy else None
+            
+            # Ensure source URL is present (check if it's already in the text)
+            if source_url:
+                if f'Source: {source_url}' not in chunk.text:
+                    # Add source URL at the beginning if not present
+                    chunk.text = f'Source: {source_url}\n\n{chunk.text}'
+            
+            # Update chunk index
+            chunk.chunk_index = global_chunk_index
+            global_chunk_index += 1
+        
+        all_chunks.extend(section_chunks)
+    
+    logger.debug(f"Created {len(all_chunks)} chunks from {source_file} using header-based splitting")
+    return all_chunks
 
 
 def chunk_text(
@@ -421,62 +542,18 @@ def chunk_text(
             # Safety: force advancement if somehow we didn't advance
             new_start = end
         
-        start = new_start
-        
-        # Safety: prevent infinite loop
-        if start >= len(text):
+        # Stop if we've reached the end or if remaining text is too small
+        if new_start >= len(text):
             break
+        
+        # Stop if remaining text is less than overlap (not enough for a meaningful chunk)
+        remaining = len(text) - new_start
+        if remaining <= effective_overlap:
+            break
+        
+        start = new_start
     
     logger.debug(f"Created {len(chunks)} chunks from {source_file}")
-    return chunks
-
-
-def chunk_text_markdown(
-    text: str,
-    chunk_size: int,
-    chunk_overlap: int,
-    source_file: str,
-    source_url: Optional[str] = None
-) -> List[DocumentChunk]:
-    """Chunk Markdown text with optimized strategy for structured content.
-    
-    For Markdown files, uses a strategy optimized for structured content:
-    - Uses larger chunks (Markdown has better structure than PDFs)
-    - Better preserves list items and program listings
-    - Maintains semantic coherence
-    - Adds Source URL to each chunk if available
-    
-    Args:
-        text: Full text to chunk
-        chunk_size: Target size for each chunk (characters)
-        chunk_overlap: Number of characters to overlap between chunks
-        source_file: Name of source file for metadata
-        source_url: Optional source URL to add to each chunk
-        
-    Returns:
-        List of DocumentChunk objects
-    """
-    # For Markdown, use larger chunks (better structure than PDFs)
-    # Increase chunk size by 100% for markdown files (1000 chars instead of 500)
-    # This helps preserve program listings together in comprehensive lists
-    effective_chunk_size = min(int(chunk_size * 2.0), settings.MAX_CHUNK_SIZE)
-    effective_overlap = min(chunk_overlap, effective_chunk_size // 5)  # Reduced overlap for markdown
-    
-    # Use the same smart boundary detection but with larger chunks
-    chunks = chunk_text(
-        text=text,
-        chunk_size=effective_chunk_size,
-        chunk_overlap=effective_overlap,
-        source_file=source_file
-    )
-    
-    # Add Source URL to each chunk if available
-    if source_url:
-        for chunk in chunks:
-            # Add Source URL at the end of chunk text if not already present
-            if f'Source: {source_url}' not in chunk.text:
-                chunk.text = chunk.text + f'\n\nSource: {source_url}'
-    
     return chunks
 
 
@@ -598,8 +675,17 @@ def load_documents_from_folder(docs_folder: Optional[Path] = None) -> List[Docum
     all_chunks = []
     
     # Find all Markdown and PDF files (recursively)
-    markdown_files = list(docs_folder.rglob("*.md"))
+    all_markdown_files = list(docs_folder.rglob("*.md"))
     pdf_files = list(docs_folder.rglob("*.pdf")) if PDF_AVAILABLE else []
+    
+    # Filter out INDEX.md files (case-insensitive)
+    markdown_files = [
+        f for f in all_markdown_files 
+        if f.name.upper() != "INDEX.MD"
+    ]
+    skipped_index_files = len(all_markdown_files) - len(markdown_files)
+    if skipped_index_files > 0:
+        logger.info(f"Skipping {skipped_index_files} INDEX.md file(s)")
     
     if len(markdown_files) == 0 and len(pdf_files) == 0:
         logger.warning(f"No Markdown or PDF files found in {docs_folder}")
@@ -610,8 +696,8 @@ def load_documents_from_folder(docs_folder: Optional[Path] = None) -> List[Docum
     # Process Markdown files (use markdown-specific chunking)
     for md_file in markdown_files:
         try:
-            # Extract text and Source URL
-            text, source_url = load_markdown(md_file)
+            # Extract text and Source URL (get raw text for header splitting)
+            raw_text, source_url = load_markdown(md_file, return_raw=True)
             
             # Get relative path for source file name (to include subdirectory info)
             try:
@@ -621,12 +707,14 @@ def load_documents_from_folder(docs_folder: Optional[Path] = None) -> List[Docum
                 source_file = safe_filename(md_file.name)
             
             # Chunk the text (markdown-optimized chunking with Source URL)
+            # Pass raw text so headers can be detected before cleaning
             file_chunks = chunk_text_markdown(
-                text=text,
+                text=raw_text,
                 chunk_size=settings.CHUNK_SIZE,
                 chunk_overlap=settings.CHUNK_OVERLAP,
                 source_file=source_file,
-                source_url=source_url
+                source_url=source_url,
+                is_raw_text=True
             )
             
             all_chunks.extend(file_chunks)

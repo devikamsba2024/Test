@@ -26,8 +26,16 @@ class Settings:
     DOCS_ROOT: Path = Path.home() / "Documents" / "wuchat_docs"
     
     # Embedding configuration
-    EMBEDDING_MODEL_NAME: str = "sentence-transformers/all-MiniLM-L6-v2"
+    EMBEDDING_MODEL_NAME: str = "BAAI/bge-base-en-v1.5"  # BGE model, 768 dimensions (upgraded from all-MiniLM-L6-v2)
     EMBEDDING_DEVICE: str = "cpu"  # "cpu" or "cuda"
+    ENABLE_PARALLEL_EMBEDDING: bool = True  # Enable parallel batch processing for faster embedding
+    EMBEDDING_PARALLEL_WORKERS: int = 2  # Number of parallel workers for batch processing (reduced to 2 to prevent OOM)
+    ENABLE_ASYNC_EMBEDDING: bool = False  # Enable async embedding (for web servers, non-blocking)
+    
+    # Embedding prefixes (for instruction-tuned models like BGE)
+    # BGE models benefit from instruction prefixes to distinguish queries from documents
+    EMBEDDING_QUERY_PREFIX: str = "Represent this sentence for searching relevant passages: "  # For queries
+    EMBEDDING_CONTENT_PREFIX: str = ""  # For documents (empty for BGE, some models use "Represent this sentence: ")
     
     # Reranker configuration
     RERANKER_MODEL_NAME: str = "BAAI/bge-reranker-v2-m3"  # State-of-the-art reranker
@@ -36,8 +44,8 @@ class Settings:
     RERANKER_TOP_K: int = 50  # Rerank top K chunks with model (before final selection)
     
     # Chunking configuration
-    CHUNK_SIZE: int = 750  # Increased from 500 for better program listing coverage
-    CHUNK_OVERLAP: int = 75  # Increased proportionally (10% of chunk size)
+    CHUNK_SIZE: int = 1000  # Chunk size in characters (1000 for optimal balance)
+    CHUNK_OVERLAP: int = 100  # Overlap between chunks (10% of chunk size)
     
     # Vector store configuration
     VECTORSTORE_TYPE: str = "chroma"
@@ -90,7 +98,7 @@ class Settings:
     # Batch processing configuration (for memory efficiency)
     # Increased defaults for 8GB RAM systems
     CHUNK_BATCH_SIZE: int = 200  # Number of chunks to process in each batch during indexing (increased from 100)
-    EMBEDDING_BATCH_SIZE: int = 64  # Number of texts to embed in each batch (increased from 32 for 8GB RAM)
+    EMBEDDING_BATCH_SIZE: int = 64  # Number of texts to embed in each batch (reduced to 64 to prevent OOM)
     REFRESH_CHUNK_BATCH_SIZE: int = 100  # Smaller batches for incremental refresh (increased from 50)
     REFRESH_EMBEDDING_BATCH_SIZE: int = 32  # Smaller embedding batches for incremental refresh (increased from 16)
     
@@ -109,6 +117,17 @@ class Settings:
             self.EMBEDDING_MODEL_NAME = model
         if device := os.getenv("WUCHAT_EMBEDDING_DEVICE"):
             self.EMBEDDING_DEVICE = device
+        if parallel := os.getenv("WUCHAT_ENABLE_PARALLEL_EMBEDDING"):
+            self.ENABLE_PARALLEL_EMBEDDING = parallel.lower() in ("true", "1", "yes")
+        if workers := os.getenv("WUCHAT_EMBEDDING_PARALLEL_WORKERS"):
+            self.EMBEDDING_PARALLEL_WORKERS = int(workers)
+        if async_emb := os.getenv("WUCHAT_ENABLE_ASYNC_EMBEDDING"):
+            self.ENABLE_ASYNC_EMBEDDING = async_emb.lower() in ("true", "1", "yes")
+        # Embedding prefixes (for instruction-tuned models like BGE)
+        if query_prefix := os.getenv("WUCHAT_EMBEDDING_QUERY_PREFIX"):
+            self.EMBEDDING_QUERY_PREFIX = query_prefix
+        if content_prefix := os.getenv("WUCHAT_EMBEDDING_CONTENT_PREFIX"):
+            self.EMBEDDING_CONTENT_PREFIX = content_prefix
         
         # Chunking
         if chunk_size := os.getenv("WUCHAT_CHUNK_SIZE"):
@@ -182,6 +201,12 @@ class Settings:
                 self.AUTO_REFRESH_INTERVAL_SECONDS = int(interval)
             except ValueError:
                 pass  # Keep default
+        
+        # Chunking configuration
+        if chunk_size := os.getenv("WUCHAT_CHUNK_SIZE"):
+            self.CHUNK_SIZE = int(chunk_size)
+        if chunk_overlap := os.getenv("WUCHAT_CHUNK_OVERLAP"):
+            self.CHUNK_OVERLAP = int(chunk_overlap)
         
         # Batch processing
         if chunk_batch := os.getenv("WUCHAT_CHUNK_BATCH_SIZE"):

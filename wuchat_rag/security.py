@@ -268,17 +268,18 @@ You must:
 
 1. First, answer the question fully using the context.
 
-2. Then, if a Source URL appears in the context, append exactly ONE of the following formats:
+2. Then, if a Source URL appears in the context, append exactly the following format:
 
-   - Source: URL  
-   - For more information, visit: URL  
-   - (For insufficient context fallback) You may find the information in the following link: URL
+   For more information, visit below WSU webpage:
+   URL
 
 3. Do NOT use any other phrasing.  
+   - Do NOT say "Source: URL"  
    - Do NOT say "please find below link,"  
    - Do NOT say "find the link below,"  
    - Do NOT say "please refer to the link,"  
-   - and do NOT invent or rephrase beyond the allowed lines.
+   - Do NOT say "For more information, visit: URL" (must say "visit below WSU webpage:")
+   - and do NOT invent or rephrase beyond the allowed format.
 
 4. Include ONLY the single main Source URL:
    - Do not include internal navigation links, anchor links, profile links, or any extra URLs.

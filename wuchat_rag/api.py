@@ -460,13 +460,14 @@ def refresh_index() -> Dict[str, str]:
                     
                     # Load and chunk this file only (only .md files supported for now)
                     if file_path_obj.suffix.lower() == '.md':
-                        text, source_url = load_markdown(file_path_obj)
+                        raw_text, source_url = load_markdown(file_path_obj, return_raw=True)
                         chunks = chunk_text_markdown(
-                            text=text,
+                            text=raw_text,
                             chunk_size=settings.CHUNK_SIZE,
                             chunk_overlap=settings.CHUNK_OVERLAP,
                             source_file=source_file,
-                            source_url=source_url
+                            source_url=source_url,
+                            is_raw_text=True
                         )
                     else:
                         logger.debug(f"Skipping unsupported file type: {file_path_str} (only .md files are supported)")
@@ -675,7 +676,8 @@ def answer_question(user_query: str) -> Dict:
                     "chunk_index": s.chunk_index,
                     "page_number": s.page_number,
                     "similarity_score": s.similarity_score,
-                    "text_snippet": s.text_snippet
+                    "text_snippet": s.text_snippet,
+                    "source_url": s.source_url
                 }
                 for s in response.sources
             ],
