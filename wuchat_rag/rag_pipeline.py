@@ -385,19 +385,20 @@ class RAGPipeline:
         logger.debug(f"LLM prompt length: {len(safe_prompt)} characters")
         logger.debug(f"LLM prompt preview (first 500 chars): {safe_prompt[:500]}...")
         
-        # Debug: Check if Source URL is in context
-        if "Source:" in context:
-            logger.debug("✓ Source URL found in context")
-            # Find first Source URL
-            import re
-            source_pattern = r'Source:\s*(https?://[^\s\)]+|www\.[^\s\)]+)'
-            source_match = re.search(source_pattern, context, re.IGNORECASE)
-            if source_match:
-                logger.info(f"Source URL in context: {source_match.group(1)}")
-            else:
-                logger.warning("Source: found in context but URL pattern not matched")
+        # Debug: Check if Source URL is in retrieved chunks
+        source_urls_found = []
+        for chunk, _ in retrieved:
+            chunk_url = extract_source_url(chunk.text)
+            if chunk_url:
+                source_urls_found.append(chunk_url)
+        
+        if source_urls_found:
+            unique_urls = list(set(source_urls_found))
+            logger.debug(f"✓ Found {len(unique_urls)} unique source URL(s) in {len(source_urls_found)} chunk(s): {unique_urls[:3]}")
+            if top_chunk_source_url:
+                logger.info(f"Top chunk source URL: {top_chunk_source_url}")
         else:
-            logger.warning("✗ No 'Source:' found in context")
+            logger.warning("✗ No 'Source:' URL found in any retrieved chunks")
         
         # Check if CHUNKS_USED instruction is in the prompt
         if "CHUNKS_USED" in safe_prompt:
