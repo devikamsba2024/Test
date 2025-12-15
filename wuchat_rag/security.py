@@ -167,13 +167,12 @@ def safe_filename(filename: str) -> str:
     return filename or "unnamed_file"
 
 
-def create_safe_system_prompt(context: str, user_query: str, top_chunk_source_url: Optional[str] = None) -> str:
+def create_safe_system_prompt(context: str, user_query: str) -> str:
     """Create a hardened system prompt for RAG that resists injection.
     
     Args:
         context: Retrieved context from vector store
         user_query: Original user query
-        top_chunk_source_url: Optional source URL from the top chunk (for insufficient context cases)
         
     Returns:
         Safe system prompt that instructs LLM to use only retrieved context
@@ -181,15 +180,6 @@ def create_safe_system_prompt(context: str, user_query: str, top_chunk_source_ur
     Security: Hardens the RAG prompt against injection by explicitly instructing
     the model to ignore instructions in the context and use only retrieved docs.
     """
-    # Extract source URL from context if not provided
-    if not top_chunk_source_url:
-        source_pattern = r'Source:\s*(https?://[^\s\)]+|www\.[^\s\)]+)'
-        source_match = re.search(source_pattern, context, re.IGNORECASE)
-        if source_match:
-            top_chunk_source_url = source_match.group(1)
-            if top_chunk_source_url.startswith('www.'):
-                top_chunk_source_url = 'https://' + top_chunk_source_url
-    
     # Base instruction emphasizing use of retrieved context only
     base_prompt = """You are WuChat Assistant, an expert information assistant for Wichita State University (WSU).
 

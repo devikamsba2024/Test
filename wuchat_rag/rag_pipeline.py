@@ -319,12 +319,6 @@ class RAGPipeline:
             
             return None
         
-        # Since chunks are sorted by score (highest first), first chunk has highest score
-        # Extract source URL from first chunk (most relevant)
-        if retrieved:
-            first_chunk, _ = retrieved[0]
-            top_chunk_source_url = extract_source_url(first_chunk.text)
-        
         # Build a cache of URL -> source_file mappings to avoid repeated queries
         url_to_source_file_cache = {}
         
@@ -377,8 +371,7 @@ class RAGPipeline:
         # Security: Create hardened system prompt
         safe_prompt = create_safe_system_prompt(
             context=context,
-            user_query=sanitized_query,
-            top_chunk_source_url=top_chunk_source_url
+            user_query=sanitized_query
         )
         
         # Debug: Show prompt summary (first 500 chars to avoid logging huge prompts)
@@ -447,41 +440,6 @@ class RAGPipeline:
                 # Remove the CHUNKS_USED line from the answer
                 import re as re_module
                 answer = re_module.sub(r'CHUNKS_USED:.*', '', answer, flags=re_module.IGNORECASE).strip()
-            
-            # Post-process: Add "For more information" URL if not already present
-            # Find the most relevant URL from retrieved chunks
-            relevant_url = None
-            
-            if used_chunk_indices:
-                # If LLM identified chunks, use URL from the FIRST chunk it listed (most relevant)
-                # The LLM lists chunks in descending order of relevance, so first = most relevant
-                first_used_chunk_idx = used_chunk_indices[0]  # First chunk in CHUNKS_USED
-                if 1 <= first_used_chunk_idx <= len(retrieved):
-                    chunk_idx = first_used_chunk_idx - 1  # Convert to 0-indexed
-                    chunk, score = retrieved[chunk_idx]
-                    relevant_url = extract_source_url(chunk.text)
-                    if relevant_url:
-                        logger.debug(f"Using URL from first LLM-identified chunk ({first_used_chunk_idx}): {relevant_url}")
-                    else:
-                        logger.debug(f"First LLM-identified chunk ({first_used_chunk_idx}) has no Source URL")
-            else:
-                # If no chunks identified, use URL from top-scoring chunk overall
-                if retrieved and top_chunk_source_url:
-                    relevant_url = top_chunk_source_url
-                    logger.debug(f"Using URL from top-scoring chunk: {relevant_url}")
-                elif retrieved:
-                    # Fallback: extract from first chunk if top_chunk_source_url wasn't set
-                    first_chunk, _ = retrieved[0]
-                    relevant_url = extract_source_url(first_chunk.text)
-                    if relevant_url:
-                        logger.debug(f"Extracted URL from first chunk as fallback: {relevant_url}")
-            
-            # Add "For more information" line if URL found and not already in answer
-            if relevant_url and "For more information" not in answer and "for more information" not in answer.lower():
-                answer = answer.strip() + "\n\nFor more information, visit below WSU webpage:\n" + relevant_url
-                logger.info(f"Added 'For more information' URL to answer: {relevant_url}")
-            elif not relevant_url:
-                logger.warning("No relevant URL found to add to answer")
             
             return RAGResponse(
                 answer=answer,
