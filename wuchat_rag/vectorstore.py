@@ -416,8 +416,26 @@ class ChromaVectorStore:
             return []
         
         try:
-            # Tokenize query
-            query_tokens = query.lower().split()
+            # Tokenize query and filter stop words (same logic as extract_keywords_from_query)
+            import re
+            stop_words = {
+                'is', 'are', 'was', 'were', 'be', 'been', 'being',
+                'have', 'has', 'had', 'having', 'do', 'does', 'did', 'done',
+                'will', 'would', 'could', 'should', 'may', 'might', 'must',
+                'can', 'cannot', 'the', 'a', 'an', 'and', 'or', 'but', 'if',
+                'in', 'on', 'at', 'to', 'for', 'of', 'with', 'from', 'by',
+                'as', 'about', 'into', 'through', 'during', 'including',
+                'this', 'that', 'these', 'those', 'it', 'its', 'they', 'them',
+                'what', 'which', 'who', 'where', 'when', 'why', 'how',
+                'i', 'you', 'he', 'she', 'we', 'us'
+            }
+            # Extract words and filter stop words
+            words = re.findall(r'\b[a-z]+\b', query.lower())
+            query_tokens = [w for w in words if w not in stop_words and len(w) > 2]
+            
+            if not query_tokens:
+                # If all words are stop words, use original query
+                query_tokens = query.lower().split()
             
             # Get BM25 scores
             scores = self._bm25_index.get_scores(query_tokens)

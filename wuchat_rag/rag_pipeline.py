@@ -27,6 +27,16 @@ from .reranking import (
 logger = logging.getLogger(__name__)
 
 
+def is_chunk_relevant(text: str) -> bool:
+    """Heuristic to decide if a chunk is relevant enough to show as a source.
+
+    Currently returns True for all chunks so we don't accidentally hide anything.
+    This hook exists so we can later plug in smarter filtering (e.g., keyword
+    matching against the answer) without breaking the pipeline.
+    """
+    return True
+
+
 @dataclass
 class SourceMetadata:
     """Metadata for a source document chunk."""
@@ -226,18 +236,36 @@ class RAGPipeline:
         sources = []
         top_chunk_source_url = None
         
+        # Extract query keywords for filtering relevant sources
+        query_keywords_lower = [kw.lower() for kw in keywords]
+        
         def extract_source_url(text: str) -> Optional[str]:
             """Extract source URL from chunk text."""
+            import re as re_module
             if not text:
                 return None
             source_pattern = r'Source:\s*(https?://[^\s\)]+|www\.[^\s\)]+)'
-            source_match = re.search(source_pattern, text, re.IGNORECASE)
+            source_match = re_module.search(source_pattern, text, re_module.IGNORECASE)
             if source_match:
                 source_url = source_match.group(1)
                 if source_url.startswith('www.'):
                     source_url = 'https://' + source_url
                 return source_url
             return None
+        
+        def extract_used_chunks_from_answer(answer: str) -> List[int]:
+            """Extract chunk numbers that LLM identified as used.
+            
+            Looks for pattern: CHUNKS_USED: X,Y,Z
+            Returns list of chunk indices (1-indexed).
+            """
+            pattern = r'CHUNKS_USED:\s*(\d+(?:\s*,\s*\d+)*)'
+            match = re.search(pattern, answer, re.IGNORECASE)
+            if match:
+                chunk_numbers = [int(x.strip()) for x in match.group(1).split(',')]
+                logger.debug(f"Extracted used chunks from LLM answer: {chunk_numbers}")
+                return chunk_numbers
+            return []
         
         def find_source_file_for_url(source_url: str) -> Optional[str]:
             """Find the correct source_file (filename) for a given source_url by querying the vector store.
@@ -323,14 +351,16 @@ class RAGPipeline:
                         f"for URL '{chunk_source_url}'"
                     )
             
-            sources.append(SourceMetadata(
-                source_file=correct_source_file,
-                chunk_index=chunk.chunk_index,
-                page_number=chunk.page_number,
-                similarity_score=round(similarity_score, 3),
-                text_snippet=chunk.text[:200] + "..." if len(chunk.text) > 200 else chunk.text,
-                source_url=chunk_source_url
-            ))
+            # Only add to sources if chunk is relevant to the query
+            if is_chunk_relevant(chunk.text):
+                sources.append(SourceMetadata(
+                    source_file=correct_source_file,
+                    chunk_index=chunk.chunk_index,
+                    page_number=chunk.page_number,
+                    similarity_score=round(similarity_score, 3),
+                    text_snippet="",  # Not needed - frontend only shows filename
+                    source_url=chunk_source_url
+                ))
         
         context = settings.CONTEXT_SEPARATOR.join(context_parts)
         
@@ -354,6 +384,29 @@ class RAGPipeline:
         logger.debug(f"LLM prompt length: {len(safe_prompt)} characters")
         logger.debug(f"LLM prompt preview (first 500 chars): {safe_prompt[:500]}...")
         
+        # Debug: Check if Source URL is in context
+        if "Source:" in context:
+            logger.debug("✓ Source URL found in context")
+            # Find first Source URL
+            import re
+            source_pattern = r'Source:\s*(https?://[^\s\)]+|www\.[^\s\)]+)'
+            source_match = re.search(source_pattern, context, re.IGNORECASE)
+            if source_match:
+                logger.info(f"Source URL in context: {source_match.group(1)}")
+            else:
+                logger.warning("Source: found in context but URL pattern not matched")
+        else:
+            logger.warning("✗ No 'Source:' found in context")
+        
+        # Check if CHUNKS_USED instruction is in the prompt
+        if "CHUNKS_USED" in safe_prompt:
+            logger.debug("✓ CHUNKS_USED instruction found in prompt")
+            # Find where it appears
+            idx = safe_prompt.find("CHUNKS_USED")
+            logger.debug(f"CHUNKS_USED found at position {idx}, context: {safe_prompt[max(0, idx-100):idx+200]}")
+        else:
+            logger.warning("✗ CHUNKS_USED instruction NOT found in prompt")
+        
         # Generate answer using LLM
         try:
             logger.debug("Calling LLM to generate answer...")
@@ -364,7 +417,72 @@ class RAGPipeline:
             )
             
             logger.info(f"Generated answer (length: {len(answer)})")
-            logger.debug(f"LLM answer: {answer[:200]}..." if len(answer) > 200 else f"LLM answer: {answer}")
+            logger.debug(f"LLM answer (first 200 chars): {answer[:200]}...")
+            logger.debug(f"LLM answer (last 200 chars): {answer[-200:]}")
+            
+            # Check if CHUNKS_USED is in the response
+            if "CHUNKS_USED" in answer or "chunks_used" in answer.lower():
+                logger.info("✓ LLM included CHUNKS_USED in response")
+            else:
+                logger.warning("✗ LLM did NOT include CHUNKS_USED in response")
+            
+            # Extract chunk numbers that LLM used from the answer
+            used_chunk_indices = extract_used_chunks_from_answer(answer)
+            
+            # Filter sources to only include chunks that LLM actually used
+            if used_chunk_indices:
+                # Map chunk positions (1-indexed) to actual sources
+                filtered_sources = []
+                for idx in used_chunk_indices:
+                    # idx is 1-indexed (1 = first chunk), convert to 0-indexed
+                    if 1 <= idx <= len(sources):
+                        filtered_sources.append(sources[idx - 1])
+                
+                logger.info(f"LLM identified {len(used_chunk_indices)} chunks used: {used_chunk_indices}")
+                logger.info(f"Filtered sources from {len(sources)} to {len(filtered_sources)} based on LLM's chunk identification")
+                sources = filtered_sources
+                
+                # Remove the CHUNKS_USED line from the answer
+                answer = re.sub(r'CHUNKS_USED:.*', '', answer, flags=re.IGNORECASE).strip()
+            
+            # Post-process: Add "For more information" URL if not already present
+            # Find the most relevant URL from retrieved chunks
+            relevant_url = None
+            
+            if used_chunk_indices:
+                # If LLM identified chunks, use URL from the highest-scoring chunk among those
+                used_chunk_scores = []
+                for idx in used_chunk_indices:
+                    if 1 <= idx <= len(retrieved):
+                        chunk_idx = idx - 1  # Convert to 0-indexed
+                        chunk, score = retrieved[chunk_idx]
+                        chunk_url = extract_source_url(chunk.text)
+                        if chunk_url:
+                            used_chunk_scores.append((chunk_url, score))
+                
+                # Use URL from highest-scoring chunk among used chunks
+                if used_chunk_scores:
+                    used_chunk_scores.sort(key=lambda x: x[1], reverse=True)
+                    relevant_url = used_chunk_scores[0][0]
+                    logger.debug(f"Using URL from LLM-identified chunks: {relevant_url}")
+            else:
+                # If no chunks identified, use URL from top-scoring chunk overall
+                if retrieved and top_chunk_source_url:
+                    relevant_url = top_chunk_source_url
+                    logger.debug(f"Using URL from top-scoring chunk: {relevant_url}")
+                elif retrieved:
+                    # Fallback: extract from first chunk if top_chunk_source_url wasn't set
+                    first_chunk, _ = retrieved[0]
+                    relevant_url = extract_source_url(first_chunk.text)
+                    if relevant_url:
+                        logger.debug(f"Extracted URL from first chunk as fallback: {relevant_url}")
+            
+            # Add "For more information" line if URL found and not already in answer
+            if relevant_url and "For more information" not in answer and "for more information" not in answer.lower():
+                answer = answer.strip() + "\n\nFor more information, visit below WSU webpage:\n" + relevant_url
+                logger.info(f"Added 'For more information' URL to answer: {relevant_url}")
+            elif not relevant_url:
+                logger.warning("No relevant URL found to add to answer")
             
             return RAGResponse(
                 answer=answer,

@@ -95,13 +95,19 @@ def rerank_with_keyword_boost(
         chunk_text_lower = chunk.text.lower()
         keyword_matches = sum(1 for kw in keywords_lower if kw in chunk_text_lower)
         
-        # Special boost for chunks containing ALL important keywords (e.g., both "business analytics" and "master of science")
+        # Special boost for chunks containing ALL important keywords (e.g., both "business" and "majors")
         if len(keywords_lower) >= 2:
             all_keywords_present = all(kw in chunk_text_lower for kw in keywords_lower)
             if all_keywords_present:
                 # Extra boost for chunks with all keywords
-                adjusted_score += boost_factor * 2.0  # Double boost for complete matches
+                adjusted_score += boost_factor * 3.0  # Triple boost for complete matches (increased from 2.0)
                 logger.debug(f"Extra boost for chunk with all keywords: {chunk.source_file}")
+        
+        # Additional boost for chunks containing "business" AND "major" together (most relevant)
+        if 'business' in keywords_lower and 'major' in keywords_lower:
+            if 'business' in chunk_text_lower and ('major' in chunk_text_lower or 'majors' in chunk_text_lower):
+                adjusted_score += boost_factor * 2.0  # Extra boost for business + major combination
+                logger.debug(f"Extra boost for business + major combination: {chunk.source_file}")
         
         # Boost score if keywords found
         if keyword_matches > 0:

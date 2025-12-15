@@ -583,3 +583,4 @@ components:
           description: Error message
           example: "Query cannot be empty"
 
+

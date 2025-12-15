@@ -40,7 +40,7 @@ class Settings:
     # Reranker configuration
     RERANKER_MODEL_NAME: str = "BAAI/bge-reranker-v2-m3"  # State-of-the-art reranker
     RERANKER_DEVICE: str = "auto"  # "auto", "cpu", or "cuda" - auto detects GPU if available
-    USE_RERANKER_MODEL: bool = True  # Use dedicated reranker model (falls back to algorithmic if unavailable)
+    USE_RERANKER_MODEL: bool = False  # Use dedicated reranker model (disabled - using keyword boost instead)
     RERANKER_TOP_K: int = 50  # Rerank top K chunks with model (before final selection)
     
     # Chunking configuration
@@ -65,11 +65,11 @@ class Settings:
     
     # Retrieval configuration
     MAX_RETRIEVED_CHUNKS: int = 20  # Increased to capture more relevant chunks including program listings
-    RETRIEVAL_SCORE_THRESHOLD: float = 0.3  # Filter chunks with combined_score < 0.3 before reranking
+    RETRIEVAL_SCORE_THRESHOLD: float = 0.0  # Filter chunks with combined_score < 0.0 before reranking (lowered to include more relevant chunks)
     USE_QUERY_EXPANSION: bool = False  # Disabled: Use queries as-is (no expansion)
     USE_HYBRID_SEARCH: bool = True  # Enable hybrid semantic + BM25 search
     USE_QUERY_REWRITING: bool = False  # Disabled: Use queries as-is (no rewriting)
-    USE_RERANKING: bool = True  # Use reranking to improve result quality
+    USE_RERANKING: bool = False  # Use reranking to improve result quality (disabled - reranker degrading results)
     
     # Security limits
     MAX_QUERY_LENGTH: int = 500  # Characters
@@ -81,8 +81,8 @@ class Settings:
     LLM_RETRY_DELAY_INITIAL: int = 1  # Initial retry delay in seconds (exponential backoff)
     
     # Hybrid search weights (must sum to 1.0)
-    HYBRID_SEARCH_SEMANTIC_WEIGHT: float = 0.6  # 60% semantic similarity
-    HYBRID_SEARCH_BM25_WEIGHT: float = 0.4  # 40% BM25 keyword matching
+    HYBRID_SEARCH_SEMANTIC_WEIGHT: float = 0.7  # 70% semantic similarity
+    HYBRID_SEARCH_BM25_WEIGHT: float = 0.3  # 30% BM25 keyword matching
     
     # Context formatting
     CONTEXT_SEPARATOR: str = "\n\n---\n\n"  # Separator between chunks in context

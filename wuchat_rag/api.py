@@ -673,11 +673,7 @@ def answer_question(user_query: str) -> Dict:
             "sources": [
                 {
                     "source_file": s.source_file,
-                    "chunk_index": s.chunk_index,
-                    "page_number": s.page_number,
-                    "similarity_score": s.similarity_score,
-                    "text_snippet": s.text_snippet,
-                    "source_url": s.source_url
+                    "similarity_score": s.similarity_score
                 }
                 for s in response.sources
             ],
