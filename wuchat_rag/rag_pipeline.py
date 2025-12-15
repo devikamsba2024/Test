@@ -259,8 +259,9 @@ class RAGPipeline:
             Looks for pattern: CHUNKS_USED: X,Y,Z
             Returns list of chunk indices (1-indexed).
             """
+            import re as re_module
             pattern = r'CHUNKS_USED:\s*(\d+(?:\s*,\s*\d+)*)'
-            match = re.search(pattern, answer, re.IGNORECASE)
+            match = re_module.search(pattern, answer, re_module.IGNORECASE)
             if match:
                 chunk_numbers = [int(x.strip()) for x in match.group(1).split(',')]
                 logger.debug(f"Extracted used chunks from LLM answer: {chunk_numbers}")
@@ -443,7 +444,8 @@ class RAGPipeline:
                 sources = filtered_sources
                 
                 # Remove the CHUNKS_USED line from the answer
-                answer = re.sub(r'CHUNKS_USED:.*', '', answer, flags=re.IGNORECASE).strip()
+                import re as re_module
+                answer = re_module.sub(r'CHUNKS_USED:.*', '', answer, flags=re_module.IGNORECASE).strip()
             
             # Post-process: Add "For more information" URL if not already present
             # Find the most relevant URL from retrieved chunks
