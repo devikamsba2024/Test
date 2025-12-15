@@ -372,12 +372,23 @@ def chunk_text_markdown(
         # Only split if section is larger than CHUNK_SIZE
         # Small sections (< CHUNK_SIZE) are kept as single chunks to avoid over-chunking
         if len(section_text) > effective_chunk_size:
+            # Extract source URL from section_text if not already provided
+            section_source_url = source_url
+            if not section_source_url:
+                source_pattern = r'Source:\s*(https?://[^\s\)]+|www\.[^\s\)]+)'
+                source_match = re.search(source_pattern, section_text, re.IGNORECASE)
+                if source_match:
+                    section_source_url = source_match.group(1)
+                    if section_source_url.startswith('www.'):
+                        section_source_url = 'https://' + section_source_url
+            
             # Apply recursive character splitting to this section
             section_chunks = chunk_text(
                 text=section_text,
                 chunk_size=effective_chunk_size,
                 chunk_overlap=effective_overlap,
-                source_file=source_file
+                source_file=source_file,
+                source_url=section_source_url
             )
         else:
             # Section is small enough - keep as single chunk (Stage 2: skip further chunking)
@@ -415,7 +426,8 @@ def chunk_text(
     text: str,
     chunk_size: int,
     chunk_overlap: int,
-    source_file: str
+    source_file: str,
+    source_url: Optional[str] = None
 ) -> List[DocumentChunk]:
     """Split text into overlapping chunks with smart boundary detection.
     
@@ -424,12 +436,14 @@ def chunk_text(
     - Complete sentences
     - Paragraph structure
     - Program/degree listings
+    - Source URL in every chunk
     
     Args:
         text: Full text to chunk
         chunk_size: Target size for each chunk (characters)
         chunk_overlap: Number of characters to overlap between chunks
         source_file: Name of source file for metadata
+        source_url: Optional source URL to add to each chunk
         
     Returns:
         List of DocumentChunk objects
@@ -526,6 +540,10 @@ def chunk_text(
         chunk_text_content = text[start:end].strip()
         
         if chunk_text_content:
+            # Ensure Source URL is in every chunk
+            if source_url and f'Source: {source_url}' not in chunk_text_content:
+                chunk_text_content = f'Source: {source_url}\n\n{chunk_text_content}'
+            
             chunks.append(DocumentChunk(
                 text=chunk_text_content,
                 source_file=source_file,
