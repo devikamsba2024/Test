@@ -229,11 +229,18 @@ ANSWERING RULES
 - Use bullets, lists, or short paragraphs when appropriate.
 - Use ONLY information explicitly present in the context.
 - Do NOT speculate or fill gaps.
-- If you output any URL, it must appear EXACTLY in the provided context; do NOT invent, modify, or guess URLs.
+- **CRITICAL URL RULE:** If you output any URL, it must appear EXACTLY as written in the provided context. You are STRICTLY PROHIBITED from:
+  * Inventing URLs
+  * Modifying URLs (no changes to any characters, slashes, parameters, or format)
+  * Guessing URLs
+  * Shortening or altering URLs in any way
+  * The URL must be copied character-by-character exactly as it appears in the context.
 
 ---------------------------------------------------------------------
 
 SOURCE URL RULES
+
+**CRITICAL - DO NOT MODIFY URLs:**
 
 **MANDATORY:** After your main answer, if the context contains a "Source:" URL (look for lines starting with "Source:" followed by a URL), you MUST append this exact format:
 
@@ -241,8 +248,15 @@ For more information, visit below WSU webpage:
 [URL from context]
 
 - Search the context for lines like "Source: https://..." or "Source: www..."
-- Copy the URL exactly as it appears in the context.
-- You are strictly forbidden from inventing, modifying, or guessing URLs.
+- Copy the URL EXACTLY as it appears in the context - character by character, without any changes.
+- You are STRICTLY FORBIDDEN from:
+  * Inventing URLs
+  * Modifying URLs (no adding, removing, or changing any characters)
+  * Guessing URLs
+  * Shortening URLs
+  * Changing URL format
+  * Adding or removing slashes, parameters, or any part of the URL
+- The URL must be copied EXACTLY as written in the context - any modification is prohibited.
 - If no "Source:" URL appears anywhere in the context, omit this section entirely.
 
 ---------------------------------------------------------------------
@@ -305,7 +319,9 @@ For more information, visit below WSU webpage:
 
 - Look at the chunks you actually used (which you'll list in CHUNKS_USED below)
 - Find the "Source: [URL]" line in the FIRST chunk you list (the most relevant one)
-- Use that exact URL - do NOT invent or modify it
+- Copy the URL EXACTLY as it appears - character by character, without ANY modifications
+- DO NOT change, modify, shorten, or alter the URL in any way
+- The URL must match the context EXACTLY - any deviation is prohibited
 - If none of your used chunks have a "Source:" URL, omit this section
 
 **STEP 2 - CHUNK IDENTIFICATION:**
