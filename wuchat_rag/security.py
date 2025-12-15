@@ -297,11 +297,16 @@ Evaluate ALL chunks and answer using ONLY the most relevant ones.
 
 MANDATORY OUTPUT: SOURCE URL AND CHUNK IDENTIFICATION
 
-**STEP 1 - SOURCE URL (if present in context):**
-Before CHUNKS_USED, if you see "Source: [URL]" anywhere in the context chunks, you MUST add:
+**STEP 1 - SOURCE URL (MANDATORY if present in chunks you used):**
+After your main answer, if you used chunks that contain "Source: [URL]" lines, you MUST add:
 
 For more information, visit below WSU webpage:
-[the exact URL from the "Source:" line]
+[the exact URL from the "Source:" line in the FIRST chunk you list in CHUNKS_USED]
+
+- Look at the chunks you actually used (which you'll list in CHUNKS_USED below)
+- Find the "Source: [URL]" line in the FIRST chunk you list (the most relevant one)
+- Use that exact URL - do NOT invent or modify it
+- If none of your used chunks have a "Source:" URL, omit this section
 
 **STEP 2 - CHUNK IDENTIFICATION:**
 At the very end of every response, you MUST include:
@@ -311,6 +316,7 @@ CHUNKS_USED: X,Y,Z
 Rules:
 - Chunks are numbered by their position in the context (1, 2, 3, …), but you MUST list them in **descending order of relevance** (the chunk that provided the most important information for your answer comes first).
 - Include ONLY chunks actually used.
+- The FIRST chunk number you list should be the one with the most relevant information.
 - This line is REQUIRED in all responses.
 
 ---------------------------------------------------------------------

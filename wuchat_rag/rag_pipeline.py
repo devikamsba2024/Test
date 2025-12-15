@@ -452,21 +452,17 @@ class RAGPipeline:
             relevant_url = None
             
             if used_chunk_indices:
-                # If LLM identified chunks, use URL from the highest-scoring chunk among those
-                used_chunk_scores = []
-                for idx in used_chunk_indices:
-                    if 1 <= idx <= len(retrieved):
-                        chunk_idx = idx - 1  # Convert to 0-indexed
-                        chunk, score = retrieved[chunk_idx]
-                        chunk_url = extract_source_url(chunk.text)
-                        if chunk_url:
-                            used_chunk_scores.append((chunk_url, score))
-                
-                # Use URL from highest-scoring chunk among used chunks
-                if used_chunk_scores:
-                    used_chunk_scores.sort(key=lambda x: x[1], reverse=True)
-                    relevant_url = used_chunk_scores[0][0]
-                    logger.debug(f"Using URL from LLM-identified chunks: {relevant_url}")
+                # If LLM identified chunks, use URL from the FIRST chunk it listed (most relevant)
+                # The LLM lists chunks in descending order of relevance, so first = most relevant
+                first_used_chunk_idx = used_chunk_indices[0]  # First chunk in CHUNKS_USED
+                if 1 <= first_used_chunk_idx <= len(retrieved):
+                    chunk_idx = first_used_chunk_idx - 1  # Convert to 0-indexed
+                    chunk, score = retrieved[chunk_idx]
+                    relevant_url = extract_source_url(chunk.text)
+                    if relevant_url:
+                        logger.debug(f"Using URL from first LLM-identified chunk ({first_used_chunk_idx}): {relevant_url}")
+                    else:
+                        logger.debug(f"First LLM-identified chunk ({first_used_chunk_idx}) has no Source URL")
             else:
                 # If no chunks identified, use URL from top-scoring chunk overall
                 if retrieved and top_chunk_source_url:
