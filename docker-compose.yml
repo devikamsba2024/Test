@@ -17,47 +17,74 @@ services:
     # Note: Requires nvidia-container-toolkit and NVIDIA drivers on host
     # Install: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html
     environment:
-      # LLM Provider (openrouter or vllm)
-      - WUCHAT_LLM_PROVIDER=${WUCHAT_LLM_PROVIDER:-openrouter}
+      # LLM Provider (openrouter or vllm) - set in .env
+      - WUCHAT_LLM_PROVIDER=${WUCHAT_LLM_PROVIDER}
       
-      # OpenRouter API Key (required if using openrouter)
+      # OpenRouter API Key (required if using openrouter) - set in .env
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
-      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-openai/gpt-oss-20b}
+      - OPENROUTER_MODEL=${OPENROUTER_MODEL}
+      - OPENROUTER_BASE_URL=${OPENROUTER_BASE_URL}
       
-      # vLLM Configuration (required if using vllm)
-      - LOCAL_LLM_BASE_URL=${LOCAL_LLM_BASE_URL:-http://localhost:8001/v1}
-      - LOCAL_LLM_MODEL=${LOCAL_LLM_MODEL:-openai/gpt-oss-20b}
-      - LOCAL_LLM_API_KEY=${LOCAL_LLM_API_KEY:-}
+      # vLLM Configuration (required if using vllm) - set in .env
+      - LOCAL_LLM_BASE_URL=${LOCAL_LLM_BASE_URL}
+      - LOCAL_LLM_MODEL=${LOCAL_LLM_MODEL}
+      - LOCAL_LLM_API_KEY=${LOCAL_LLM_API_KEY}
       
-      # Optional: Override defaults
-      - WUCHAT_DOCS_ROOT=${WUCHAT_DOCS_ROOT:-/app/data}
-      - WUCHAT_EMBEDDING_MODEL=${WUCHAT_EMBEDDING_MODEL:-sentence-transformers/all-MiniLM-L6-v2}
-      - WUCHAT_EMBEDDING_DEVICE=${WUCHAT_EMBEDDING_DEVICE:-cpu}
-      - WUCHAT_CHUNK_SIZE=${WUCHAT_CHUNK_SIZE:-500}
-      - WUCHAT_CHUNK_OVERLAP=${WUCHAT_CHUNK_OVERLAP:-50}
-      - WUCHAT_MAX_CHUNKS=${WUCHAT_MAX_CHUNKS:-5}
-      - WUCHAT_SCORE_THRESHOLD=${WUCHAT_SCORE_THRESHOLD:-0.0}
-      - WUCHAT_USE_RERANKING=${WUCHAT_USE_RERANKING:-true}
-      - WUCHAT_LLM_TEMPERATURE=${WUCHAT_LLM_TEMPERATURE:-0.1}
-      - WUCHAT_LLM_MAX_TOKENS=${WUCHAT_LLM_MAX_TOKENS:-1000}
-      - WUCHAT_LLM_TIMEOUT=${WUCHAT_LLM_TIMEOUT:-30}
-      - WUCHAT_CHROMA_PERSIST_DIR=${WUCHAT_CHROMA_PERSIST_DIR:-/app/chroma_db}
-      - WUCHAT_LOG_LEVEL=${WUCHAT_LOG_LEVEL:-INFO}
+      # Document and storage paths - set in .env
+      - WUCHAT_DOCS_ROOT=${WUCHAT_DOCS_ROOT}
+      - WUCHAT_CHROMA_PERSIST_DIR=${WUCHAT_CHROMA_PERSIST_DIR}
       
-      # Reranker configuration
-      - WUCHAT_RERANKER_MODEL=${WUCHAT_RERANKER_MODEL:-BAAI/bge-reranker-v2-m3}
-      - WUCHAT_RERANKER_DEVICE=${WUCHAT_RERANKER_DEVICE:-auto}
-      - WUCHAT_USE_RERANKER_MODEL=${WUCHAT_USE_RERANKER_MODEL:-true}
-      - WUCHAT_RERANKER_TOP_K=${WUCHAT_RERANKER_TOP_K:-50}
+      # Embedding configuration - set in .env
+      - WUCHAT_EMBEDDING_MODEL=${WUCHAT_EMBEDDING_MODEL}
+      - WUCHAT_EMBEDDING_DEVICE=${WUCHAT_EMBEDDING_DEVICE}
+      - WUCHAT_ENABLE_PARALLEL_EMBEDDING=${WUCHAT_ENABLE_PARALLEL_EMBEDDING}
+      - WUCHAT_EMBEDDING_PARALLEL_WORKERS=${WUCHAT_EMBEDDING_PARALLEL_WORKERS}
+      - WUCHAT_ENABLE_ASYNC_EMBEDDING=${WUCHAT_ENABLE_ASYNC_EMBEDDING}
+      - WUCHAT_EMBEDDING_QUERY_PREFIX=${WUCHAT_EMBEDDING_QUERY_PREFIX}
+      - WUCHAT_EMBEDDING_CONTENT_PREFIX=${WUCHAT_EMBEDDING_CONTENT_PREFIX}
       
-      # Batch processing configuration (for 8GB RAM systems)
-      - WUCHAT_CHUNK_BATCH_SIZE=${WUCHAT_CHUNK_BATCH_SIZE:-200}
-      - WUCHAT_EMBEDDING_BATCH_SIZE=${WUCHAT_EMBEDDING_BATCH_SIZE:-64}
-      - WUCHAT_REFRESH_CHUNK_BATCH_SIZE=${WUCHAT_REFRESH_CHUNK_BATCH_SIZE:-100}
-      - WUCHAT_REFRESH_EMBEDDING_BATCH_SIZE=${WUCHAT_REFRESH_EMBEDDING_BATCH_SIZE:-32}
+      # Chunking configuration - set in .env
+      - WUCHAT_CHUNK_SIZE=${WUCHAT_CHUNK_SIZE}
+      - WUCHAT_CHUNK_OVERLAP=${WUCHAT_CHUNK_OVERLAP}
       
-      # CORS configuration (optional, defaults to allow all origins)
-      - WUCHAT_CORS_ORIGINS=${WUCHAT_CORS_ORIGINS:-*}
+      # Retrieval configuration - set in .env
+      - WUCHAT_MAX_CHUNKS=${WUCHAT_MAX_CHUNKS}
+      - WUCHAT_SCORE_THRESHOLD=${WUCHAT_SCORE_THRESHOLD}
+      - WUCHAT_USE_QUERY_EXPANSION=${WUCHAT_USE_QUERY_EXPANSION}
+      - WUCHAT_USE_QUERY_REWRITING=${WUCHAT_USE_QUERY_REWRITING}
+      - WUCHAT_USE_RERANKING=${WUCHAT_USE_RERANKING}
+      
+      # LLM parameters - set in .env
+      - WUCHAT_LLM_TEMPERATURE=${WUCHAT_LLM_TEMPERATURE}
+      - WUCHAT_LLM_MAX_TOKENS=${WUCHAT_LLM_MAX_TOKENS}
+      - WUCHAT_LLM_TIMEOUT=${WUCHAT_LLM_TIMEOUT}
+      
+      # Reranker configuration - set in .env
+      - WUCHAT_RERANKER_MODEL=${WUCHAT_RERANKER_MODEL}
+      - WUCHAT_RERANKER_DEVICE=${WUCHAT_RERANKER_DEVICE}
+      - WUCHAT_USE_RERANKER_MODEL=${WUCHAT_USE_RERANKER_MODEL}
+      - WUCHAT_RERANKER_TOP_K=${WUCHAT_RERANKER_TOP_K}
+      
+      # Batch processing configuration - set in .env
+      - WUCHAT_CHUNK_BATCH_SIZE=${WUCHAT_CHUNK_BATCH_SIZE}
+      - WUCHAT_EMBEDDING_BATCH_SIZE=${WUCHAT_EMBEDDING_BATCH_SIZE}
+      - WUCHAT_REFRESH_CHUNK_BATCH_SIZE=${WUCHAT_REFRESH_CHUNK_BATCH_SIZE}
+      - WUCHAT_REFRESH_EMBEDDING_BATCH_SIZE=${WUCHAT_REFRESH_EMBEDDING_BATCH_SIZE}
+      
+      # Security and logging - set in .env
+      - WUCHAT_MAX_QUERY_LEN=${WUCHAT_MAX_QUERY_LEN}
+      - WUCHAT_LOG_LEVEL=${WUCHAT_LOG_LEVEL}
+      
+      # Auto-refresh configuration - set in .env
+      - WUCHAT_AUTO_REFRESH_ENABLED=${WUCHAT_AUTO_REFRESH_ENABLED}
+      - WUCHAT_AUTO_REFRESH_INTERVAL=${WUCHAT_AUTO_REFRESH_INTERVAL}
+      
+      # Streamlit configuration - set in .env
+      - WUCHAT_STREAMLIT_HOST=${WUCHAT_STREAMLIT_HOST}
+      - WUCHAT_STREAMLIT_PORT=${WUCHAT_STREAMLIT_PORT}
+      
+      # CORS configuration - set in .env
+      - WUCHAT_CORS_ORIGINS=${WUCHAT_CORS_ORIGINS}
     
     volumes:
       # Mount documents folder (set DOCS_HOST_PATH in .env to your host documents folder)
