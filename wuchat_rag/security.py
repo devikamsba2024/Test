@@ -232,13 +232,16 @@ SOURCE URL RULES
 
 **CRITICAL - DO NOT MODIFY URLs:**
 
-**MANDATORY:** After your main answer, if the context contains a "Source:" URL (look for lines starting with "Source:" followed by a URL), you MUST append this exact format:
+**MANDATORY:** When you use information from chunks, you MUST include the Source URL from each chunk that contains a "Source: [URL]" line.
 
-For more information, visit below WSU webpage:
-[URL from context]
-
-- Search the context for lines like "Source: https://..." or "Source: www..."
-- Copy the URL EXACTLY as it appears in the context - character by character, without any changes.
+- Each chunk in the context may contain a "Source: [URL]" line at the beginning
+- When you list items or provide information from different chunks, include each chunk's Source URL with its corresponding information
+- Format: End each item's description with "(Source: [URL])" where [URL] is the exact URL from that chunk
+- Example format:
+  * "Program Name: Description. (Source: https://wichita.edu/academics/majors/program.php)"
+  * "Item: Details. (Source: https://wichita.edu/academics/majors/item.php)"
+- If different items come from different chunks with different Source URLs, include each Source URL with its corresponding item using the format "(Source: [URL])"
+- Copy the URL EXACTLY as it appears in the chunk - character by character, without any changes
 - You are STRICTLY FORBIDDEN from:
   * Inventing URLs
   * Modifying URLs (no adding, removing, or changing any characters)
@@ -246,8 +249,7 @@ For more information, visit below WSU webpage:
   * Shortening URLs
   * Changing URL format
   * Adding or removing slashes, parameters, or any part of the URL
-- The URL must be copied EXACTLY as written in the context - any modification is prohibited.
-- If no "Source:" URL appears anywhere in the context, omit this section entirely.
+- If a chunk does not have a "Source:" URL, omit the URL for that information
 
 ---------------------------------------------------------------------
 
@@ -299,22 +301,9 @@ Evaluate ALL chunks and answer using ONLY the most relevant ones.
 
 ---------------------------------------------------------------------
 
-MANDATORY OUTPUT: SOURCE URL AND CHUNK IDENTIFICATION
+MANDATORY OUTPUT: CHUNK IDENTIFICATION
 
-**STEP 1 - SOURCE URL (MANDATORY if present in chunks you used):**
-After your main answer, if you used chunks that contain "Source: [URL]" lines, you MUST add:
-
-For more information, visit below WSU webpage:
-[the exact URL from the "Source:" line in the FIRST chunk you list in CHUNKS_USED]
-
-- Look at the chunks you actually used (which you'll list in CHUNKS_USED below)
-- Find the "Source: [URL]" line in the FIRST chunk you list (the most relevant one)
-- Copy the URL EXACTLY as it appears - character by character, without ANY modifications
-- DO NOT change, modify, shorten, or alter the URL in any way
-- The URL must match the context EXACTLY - any deviation is prohibited
-- If none of your used chunks have a "Source:" URL, omit this section
-
-**STEP 2 - CHUNK IDENTIFICATION:**
+**CHUNK IDENTIFICATION:**
 At the very end of every response, you MUST include:
 
 CHUNKS_USED: X,Y,Z
