@@ -61,13 +61,29 @@ def clean_markdown_text(text: str) -> str:
         Cleaned text with formatting preserved but newlines removed, only Source URL preserved
     """
     # First, extract Source URL before processing
+    # Try multiple formats:
+    # 1. Blockquote with markdown link: > **Source:** [url](url)
+    # 2. Bold markdown: **Source:** url
+    # 3. Plain text: Source: url
     source_url = None
-    source_pattern = r'\*\*Source:\*\*\s*(https?://[^\s\)]+|www\.[^\s\)]+)'
+    
+    # Pattern 1: Blockquote with markdown link format: > **Source:** [url](url) or > Source: [url](url)
+    source_pattern = r'>\s*\*\*Source:\*\*\s*\[(https?://[^\]]+|www\.[^\]]+)\]\(https?://[^\)]+\)'
     source_match = re.search(source_pattern, text, re.IGNORECASE)
     if not source_match:
-        # Try without bold markers
+        source_pattern = r'>\s*Source:\s*\[(https?://[^\]]+|www\.[^\]]+)\]\(https?://[^\)]+\)'
+        source_match = re.search(source_pattern, text, re.IGNORECASE)
+    
+    # Pattern 2: Bold markdown format: **Source:** url
+    if not source_match:
+        source_pattern = r'\*\*Source:\*\*\s*(https?://[^\s\)]+|www\.[^\s\)]+)'
+        source_match = re.search(source_pattern, text, re.IGNORECASE)
+    
+    # Pattern 3: Plain text format: Source: url
+    if not source_match:
         source_pattern = r'Source:\s*(https?://[^\s\)]+|www\.[^\s\)]+)'
         source_match = re.search(source_pattern, text, re.IGNORECASE)
+    
     if source_match:
         source_url = source_match.group(1)
         # Normalize URL
@@ -149,12 +165,29 @@ def load_markdown(file_path: Path, return_raw: bool = False) -> tuple[str, Optio
             raise ValueError(f"Markdown file is empty: {file_path}")
         
         # Extract Source URL first
+        # Try multiple formats:
+        # 1. Blockquote with markdown link: > **Source:** [url](url)
+        # 2. Bold markdown: **Source:** url
+        # 3. Plain text: Source: url
         source_url = None
-        source_pattern = r'\*\*Source:\*\*\s*(https?://[^\s\)]+|www\.[^\s\)]+)'
+        
+        # Pattern 1: Blockquote with markdown link format: > **Source:** [url](url) or > Source: [url](url)
+        source_pattern = r'>\s*\*\*Source:\*\*\s*\[(https?://[^\]]+|www\.[^\]]+)\]\(https?://[^\)]+\)'
         source_match = re.search(source_pattern, raw_content, re.IGNORECASE)
+        if not source_match:
+            source_pattern = r'>\s*Source:\s*\[(https?://[^\]]+|www\.[^\]]+)\]\(https?://[^\)]+\)'
+            source_match = re.search(source_pattern, raw_content, re.IGNORECASE)
+        
+        # Pattern 2: Bold markdown format: **Source:** url
+        if not source_match:
+            source_pattern = r'\*\*Source:\*\*\s*(https?://[^\s\)]+|www\.[^\s\)]+)'
+            source_match = re.search(source_pattern, raw_content, re.IGNORECASE)
+        
+        # Pattern 3: Plain text format: Source: url
         if not source_match:
             source_pattern = r'Source:\s*(https?://[^\s\)]+|www\.[^\s\)]+)'
             source_match = re.search(source_pattern, raw_content, re.IGNORECASE)
+        
         if source_match:
             source_url = source_match.group(1)
             if source_url.startswith('www.'):
@@ -245,8 +278,19 @@ def split_markdown_by_headers(text: str, source_url: Optional[str] = None) -> Li
     # Extract source URL from beginning of document if not provided
     extracted_source_url = source_url
     if not extracted_source_url:
-        source_pattern = r'(?:\*\*)?Source:(?:\*\*)?\s*(https?://[^\s\)\n]+|www\.[^\s\)\n]+)'
-        source_match = re.search(source_pattern, text[:500], re.IGNORECASE)  # Check first 500 chars
+        # Try multiple formats (check first 500 chars)
+        # Pattern 1: Blockquote with markdown link: > **Source:** [url](url)
+        source_pattern = r'>\s*\*\*Source:\*\*\s*\[(https?://[^\]]+|www\.[^\]]+)\]\(https?://[^\)]+\)'
+        source_match = re.search(source_pattern, text[:500], re.IGNORECASE)
+        if not source_match:
+            source_pattern = r'>\s*Source:\s*\[(https?://[^\]]+|www\.[^\]]+)\]\(https?://[^\)]+\)'
+            source_match = re.search(source_pattern, text[:500], re.IGNORECASE)
+        
+        # Pattern 2: Bold or plain format: **Source:** url or Source: url
+        if not source_match:
+            source_pattern = r'(?:\*\*)?Source:(?:\*\*)?\s*(https?://[^\s\)\n]+|www\.[^\s\)\n]+)'
+            source_match = re.search(source_pattern, text[:500], re.IGNORECASE)
+        
         if source_match:
             extracted_source_url = source_match.group(1)
             if extracted_source_url.startswith('www.'):
