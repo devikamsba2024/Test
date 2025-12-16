@@ -15,7 +15,7 @@ Future API security note:
 import logging
 import time
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Any
+from typing import Dict, List, Optional, Tuple, Any, Union
 import os
 
 from .config import settings
@@ -636,11 +636,12 @@ def refresh_index() -> Dict[str, str]:
         }
 
 
-def answer_question(user_query: str) -> Dict:
+def answer_question(user_query: str, conversation_history: Optional[str] = None, conversation_messages: Optional[List[Dict]] = None) -> Dict:
     """Answer a question using the RAG pipeline.
     
     Args:
         user_query: User's question string
+        conversation_history: Optional conversation history context
         
     Returns:
         Dictionary with keys:
@@ -658,12 +659,22 @@ def answer_question(user_query: str) -> Dict:
         >>> for source in result["sources"]:
         ...     print(f"- {source['source_file']}")
     """
-    logger.debug(f"answer_question called with query: '{user_query[:100]}...'")
+    logger.info(f"[API] answer_question called with query: '{user_query[:100]}...'")
+    logger.info(f"[API] conversation_messages type: {type(conversation_messages)}, value: {conversation_messages}")
+    logger.info(f"[API] conversation_history type: {type(conversation_history)}, value: {conversation_history[:100] if conversation_history else None}")
+    if conversation_messages:
+        logger.info(f"[API] ✓ Using conversation messages array ({len(conversation_messages)} messages)")
+        for i, msg in enumerate(conversation_messages[-2:], 1):
+            logger.info(f"[API]   Message {i}: {msg.get('role', 'unknown')} - {msg.get('content', '')[:80]}")
+    elif conversation_history:
+        logger.info(f"[API] Using conversation history string ({len(conversation_history)} chars)")
+    else:
+        logger.info("[API] No conversation context provided")
     try:
         logger.debug("Getting RAG pipeline instance...")
         pipeline = get_rag_pipeline()
         logger.debug("Calling pipeline.answer_question...")
-        response = pipeline.answer_question(user_query)
+        response = pipeline.answer_question(user_query, conversation_history=conversation_history, conversation_messages=conversation_messages)
         
         logger.debug(f"Pipeline returned {len(response.sources)} sources")
         

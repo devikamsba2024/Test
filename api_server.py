@@ -400,6 +400,7 @@ async def ask_endpoint(request: AskRequest):
     """Answer a question using the RAG pipeline (frontend-compatible endpoint).
     
     This endpoint accepts the frontend's request format with 'q' field.
+    Supports multi-turn conversations with session management.
     
     Args:
         request: AskRequest containing the query in 'q' field
@@ -412,6 +413,9 @@ async def ask_endpoint(request: AskRequest):
     """
     # Ensure DEBUG logging is still enabled (in case something reset it)
     ensure_debug_logging()
+    
+    # Import conversation history manager
+    from wuchat_rag.chat_history import get_chat_history_manager
     
     # Log incoming request for debugging
     logger.info(f"Received /api/ask request: query='{request.q[:100] if request.q else None}', "
@@ -428,8 +432,53 @@ async def ask_endpoint(request: AskRequest):
         
         logger.debug(f"Processing query: '{query[:200]}...'")
         
-        # Get answer from RAG pipeline (this may take 10-20 seconds)
-        result = answer_question(query)
+        # Get or create conversation session
+        conversation_manager = get_chat_history_manager()
+        session = conversation_manager.get_or_create_session(
+            session_id=request.session_id,
+            user_id=request.user_id
+        )
+        
+        # Get conversation history BEFORE adding current message (to avoid including it twice)
+        conversation_history = conversation_manager.get_conversation_history(
+            session.session_id,
+            max_turns=5
+        )
+        
+        # Get conversation messages array (OpenWebUI style) - excludes current question
+        conversation_messages = conversation_manager.get_messages_array(
+            session.session_id,
+            max_messages=10  # Last 10 messages (5 turns = 10 messages)
+        )
+        
+        # Debug logging - FORCE output
+        print(f"[API_SERVER DEBUG] conversation_messages: {conversation_messages}", flush=True)
+        logger.info(f"[API_SERVER] conversation_messages retrieved: type={type(conversation_messages)}, len={len(conversation_messages) if conversation_messages else 0}")
+        if conversation_messages:
+            logger.info(f"[API_SERVER] Found {len(conversation_messages)} conversation messages")
+            for i, msg in enumerate(conversation_messages, 1):
+                logger.info(f"[API_SERVER]   Message {i}: {msg.get('role', 'unknown')} - {msg.get('content', '')[:60]}...")
+        else:
+            logger.info("[API_SERVER] conversation_messages is None or empty - NO CONVERSATION CONTEXT")
+        
+        # Add user message to conversation (after getting history)
+        conversation_manager.add_message(session.session_id, "user", query)
+        
+        # Get answer from RAG pipeline with conversation history (OpenWebUI style)
+        logger.info(f"[API_SERVER] Calling answer_question with conversation_messages={conversation_messages is not None}, len={len(conversation_messages) if conversation_messages else 0}")
+        result = answer_question(
+            query, 
+            conversation_history=conversation_history,
+            conversation_messages=conversation_messages
+        )
+        
+        # Add assistant response to conversation
+        conversation_manager.add_message(
+            session.session_id,
+            "assistant",
+            result["answer"],
+            sources=result["sources"]
+        )
         
         logger.info(f"Successfully processed query, retrieved {result['num_chunks_retrieved']} chunks")
         
@@ -440,7 +489,7 @@ async def ask_endpoint(request: AskRequest):
             "query": result["query"],
             "num_chunks_retrieved": result["num_chunks_retrieved"],
             "user_id": request.user_id,
-            "session_id": request.session_id
+            "session_id": session.session_id  # Return session_id so frontend can use it
         }
     except ValueError as e:
         # Validation errors (e.g., empty query, too long, config issues)

@@ -5,7 +5,7 @@ timeouts, and security considerations.
 """
 
 import logging
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 import time
 
 try:
@@ -123,14 +123,16 @@ class LLMClient:
         system_prompt: Optional[str] = None,
         temperature: Optional[float] = None,
         max_tokens: Optional[int] = None,
+        messages: Optional[List[Dict[str, str]]] = None,
     ) -> str:
         """Generate text completion using configured LLM provider.
         
         Args:
-            prompt: User prompt
+            prompt: User prompt (used if messages is None)
             system_prompt: Optional system prompt
             temperature: Sampling temperature (0-2)
             max_tokens: Maximum tokens to generate
+            messages: Optional messages array (OpenWebUI style) - if provided, prompt is ignored
             
         Returns:
             Generated text response
@@ -141,23 +143,35 @@ class LLMClient:
             
         Security: Never logs full prompts or API keys. Validates inputs.
         """
-        # Security: Validate input
-        if not prompt or not isinstance(prompt, str):
-            raise ValueError("Prompt must be a non-empty string")
-        
-        # Security: Limit prompt length (prevent abuse)
-        if len(prompt) > settings.MAX_PROMPT_LENGTH:
-            logger.warning(f"Prompt length {len(prompt)} exceeds limit, truncating")
-            prompt = prompt[:settings.MAX_PROMPT_LENGTH]
-        
         temperature = temperature if temperature is not None else settings.LLM_TEMPERATURE
         max_tokens = max_tokens if max_tokens is not None else settings.LLM_MAX_TOKENS
         
-        # Prepare messages
-        messages = []
-        if system_prompt:
-            messages.append({"role": "system", "content": system_prompt})
-        messages.append({"role": "user", "content": prompt})
+        # Prepare messages - OpenWebUI style: use messages array if provided
+        if messages:
+            # Use provided messages array (full conversation history)
+            # Add system prompt if provided
+            if system_prompt:
+                # Check if system message already exists
+                if not messages or messages[0].get("role") != "system":
+                    messages = [{"role": "system", "content": system_prompt}] + messages
+                else:
+                    # Update existing system message
+                    messages[0]["content"] = system_prompt + "\n\n" + messages[0].get("content", "")
+        else:
+            # Legacy mode: use prompt string
+            # Security: Validate input
+            if not prompt or not isinstance(prompt, str):
+                raise ValueError("Prompt must be a non-empty string")
+            
+            # Security: Limit prompt length (prevent abuse)
+            if len(prompt) > settings.MAX_PROMPT_LENGTH:
+                logger.warning(f"Prompt length {len(prompt)} exceeds limit, truncating")
+                prompt = prompt[:settings.MAX_PROMPT_LENGTH]
+            
+            messages = []
+            if system_prompt:
+                messages.append({"role": "system", "content": system_prompt})
+            messages.append({"role": "user", "content": prompt})
         
         # Prepare request payload
         payload = {
