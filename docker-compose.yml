@@ -85,6 +85,12 @@ services:
       
       # CORS configuration - set in .env
       - WUCHAT_CORS_ORIGINS=${WUCHAT_CORS_ORIGINS}
+      
+      # Chat history storage configuration - set in .env
+      - WUCHAT_CHAT_STORAGE_TYPE=${WUCHAT_CHAT_STORAGE_TYPE:-sqlite}
+      - WUCHAT_CHAT_DB_PATH=${WUCHAT_CHAT_DB_PATH:-./chat_history.db}
+      - WUCHAT_CHAT_MAX_CONVERSATIONS=${WUCHAT_CHAT_MAX_CONVERSATIONS:-10000}
+      - WUCHAT_CHAT_MAX_MESSAGES_PER_CONVERSATION=${WUCHAT_CHAT_MAX_MESSAGES_PER_CONVERSATION:-500}
     
     volumes:
       # Mount documents folder (set DOCS_HOST_PATH in .env to your host documents folder)
@@ -92,6 +98,8 @@ services:
       - ${DOCS_HOST_PATH:-~/Documents/wuchat_docs}:/app/data:ro
       # Persist Chroma database between container restarts
       - chroma_db_data:/app/chroma_db
+      # Persist chat history database between container restarts
+      - chat_history_db:/app
       # Persist Hugging Face model cache (reranker, embedding models)
       # This prevents re-downloading models when container is recreated
       - huggingface_cache:/root/.cache/huggingface
@@ -107,6 +115,8 @@ services:
 
 volumes:
   chroma_db_data:
+    driver: local
+  chat_history_db:
     driver: local
   huggingface_cache:
     driver: local

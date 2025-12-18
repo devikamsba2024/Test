@@ -95,6 +95,12 @@ class Settings:
     AUTO_REFRESH_ENABLED: bool = False  # Enable automatic document change detection (disabled by default to prevent concurrent rebuilds)
     AUTO_REFRESH_INTERVAL_SECONDS: int = 30  # Check for changes every 30 seconds
     
+    # Chat history storage configuration
+    CHAT_STORAGE_TYPE: str = "sqlite"  # "memory" or "sqlite" - use "sqlite" for persistent storage
+    CHAT_DB_PATH: Path = Path("./chat_history.db")  # SQLite database path for chat sessions
+    CHAT_MAX_CONVERSATIONS: int = 10000  # Maximum number of conversations to keep in database
+    CHAT_MAX_MESSAGES_PER_CONVERSATION: int = 500  # Maximum messages per conversation before cleanup
+    
     # Batch processing configuration (for memory efficiency)
     # Increased defaults for 8GB RAM systems
     CHUNK_BATCH_SIZE: int = 200  # Number of chunks to process in each batch during indexing (increased from 100)
@@ -202,6 +208,22 @@ class Settings:
             except ValueError:
                 pass  # Keep default
         
+        # Chat history storage
+        if storage_type := os.getenv("WUCHAT_CHAT_STORAGE_TYPE"):
+            self.CHAT_STORAGE_TYPE = storage_type.lower()
+        if db_path := os.getenv("WUCHAT_CHAT_DB_PATH"):
+            self.CHAT_DB_PATH = Path(db_path)
+        if max_conv := os.getenv("WUCHAT_CHAT_MAX_CONVERSATIONS"):
+            try:
+                self.CHAT_MAX_CONVERSATIONS = int(max_conv)
+            except ValueError:
+                pass
+        if max_msgs := os.getenv("WUCHAT_CHAT_MAX_MESSAGES_PER_CONVERSATION"):
+            try:
+                self.CHAT_MAX_MESSAGES_PER_CONVERSATION = int(max_msgs)
+            except ValueError:
+                pass
+        
         # Chunking configuration
         if chunk_size := os.getenv("WUCHAT_CHUNK_SIZE"):
             self.CHUNK_SIZE = int(chunk_size)
@@ -232,6 +254,12 @@ class Settings:
         
         try:
             self.CHROMA_PERSIST_DIR.mkdir(parents=True, exist_ok=True)
+        except (OSError, PermissionError):
+            pass  # Will be validated when actually used
+        
+        # Ensure chat DB directory exists
+        try:
+            self.CHAT_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
         except (OSError, PermissionError):
             pass  # Will be validated when actually used
     

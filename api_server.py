@@ -8,7 +8,7 @@ Run with: uvicorn api_server:app --host 0.0.0.0 --port 8501 --reload
 import logging
 import json
 import os
-from typing import Optional
+from typing import Optional, List, Dict
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
@@ -346,6 +346,22 @@ class IndexResponse(BaseModel):
     message: str
 
 
+class ChatHistoryResponse(BaseModel):
+    """Response model for chat history endpoint."""
+    session_id: str
+    messages: List[Dict[str, str]]  # List of messages with 'role' and 'content'
+    total_messages: int
+    created_at: Optional[float] = None
+    updated_at: Optional[float] = None
+
+
+class ChatClearResponse(BaseModel):
+    """Response model for clearing chat session."""
+    status: str
+    message: str
+    session_id: str
+
+
 # API Endpoints
 
 @app.get("/")
@@ -681,6 +697,119 @@ async def get_index_operation_status_endpoint():
         - elapsed_seconds: float or None
     """
     return get_index_operation_status()
+
+
+@app.get("/api/chat/history", response_model=ChatHistoryResponse)
+async def get_chat_history_endpoint(
+    session_id: Optional[str] = Query(None, description="Session ID to retrieve history for"),
+    user_id: Optional[str] = Query(None, description="User ID (optional, for user-specific sessions)"),
+    max_messages: int = Query(500, ge=1, le=1000, description="Maximum number of messages to return")
+):
+    """Get chat history for a session.
+    
+    Users can retrieve their conversation history until they reset/clear the chat.
+    If session_id is not provided, returns empty history (frontend should create a session first).
+    
+    Args:
+        session_id: Session identifier (optional)
+        user_id: User identifier (optional)
+        max_messages: Maximum number of messages to return (default: 500, max: 1000)
+        
+    Returns:
+        ChatHistoryResponse with messages array and metadata
+        
+    Example:
+        GET /api/chat/history?session_id=abc123
+        Returns: {
+            "session_id": "abc123",
+            "messages": [
+                {"role": "user", "content": "What is WSU?"},
+                {"role": "assistant", "content": "WSU is..."}
+            ],
+            "total_messages": 2,
+            "created_at": 1234567890.0,
+            "updated_at": 1234567890.0
+        }
+    """
+    from wuchat_rag.chat_history import get_chat_history_manager
+    
+    conversation_manager = get_chat_history_manager()
+    
+    # If no session_id provided, return empty history
+    if not session_id:
+        return ChatHistoryResponse(
+            session_id="",
+            messages=[],
+            total_messages=0
+        )
+    
+    # Get session
+    session = conversation_manager.get_session(session_id)
+    
+    if not session:
+        # Session doesn't exist - return empty history
+        return ChatHistoryResponse(
+            session_id=session_id,
+            messages=[],
+            total_messages=0
+        )
+    
+    # Get messages array
+    messages_array = conversation_manager.get_messages_array(
+        session_id=session_id,
+        max_messages=max_messages
+    )
+    
+    return ChatHistoryResponse(
+        session_id=session_id,
+        messages=messages_array,
+        total_messages=len(session.messages),
+        created_at=session.created_at,
+        updated_at=session.updated_at
+    )
+
+
+@app.delete("/api/chat/session", response_model=ChatClearResponse)
+async def clear_chat_session_endpoint(
+    session_id: Optional[str] = Query(None, description="Old session ID (optional, will be deleted)"),
+    user_id: Optional[str] = Query(None, description="User ID for new session (optional)")
+):
+    """Create a new chat session (replaces old session with fresh one).
+    
+    When user clicks "Clear Chat" or "New Chat", this creates a brand new session ID.
+    The old session is deleted, and a new session is created with a fresh ID.
+    
+    Args:
+        session_id: Optional old session ID to delete (if provided)
+        user_id: Optional user identifier for the new session
+        
+    Returns:
+        ChatClearResponse with new session_id
+        
+    Example:
+        DELETE /api/chat/session?session_id=abc123&user_id=user1
+        Returns: {
+            "status": "success",
+            "message": "New chat session created",
+            "session_id": "xyz789"  # New session ID
+        }
+    """
+    from wuchat_rag.chat_history import get_chat_history_manager
+    
+    conversation_manager = get_chat_history_manager()
+    
+    # Delete old session if provided (cleanup)
+    if session_id:
+        conversation_manager.delete_session(session_id)
+    
+    # Create a new session with fresh ID
+    new_session_id = conversation_manager.create_session(user_id=user_id)
+    
+    return ChatClearResponse(
+        status="success",
+        message="New chat session created",
+        session_id=new_session_id
+    )
 
 
 if __name__ == "__main__":
