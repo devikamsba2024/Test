@@ -1,9 +1,28 @@
 services:
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: wuchat-qdrant
+    ports:
+      - "6333:6333"  # HTTP API
+      - "6334:6334"  # gRPC API
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 5 bash -c '</dev/tcp/localhost/6333' || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+
   wuchat-rag:
     build:
       context: .
       dockerfile: Dockerfile
     container_name: wuchat-rag
+    depends_on:
+      qdrant:
+        condition: service_healthy
     ports:
       - "8501:8501"  # FastAPI
       - "8502:8502"  # Streamlit
@@ -33,6 +52,14 @@ services:
       # Document and storage paths - set in .env
       - WUCHAT_DOCS_ROOT=${WUCHAT_DOCS_ROOT}
       - WUCHAT_CHROMA_PERSIST_DIR=${WUCHAT_CHROMA_PERSIST_DIR}
+
+      # Qdrant configuration - set in .env
+      - WUCHAT_VECTORSTORE_TYPE=${WUCHAT_VECTORSTORE_TYPE:-qdrant}
+      - WUCHAT_QDRANT_HOST=${WUCHAT_QDRANT_HOST:-qdrant}
+      - WUCHAT_QDRANT_PORT=${WUCHAT_QDRANT_PORT:-6333}
+      - WUCHAT_QDRANT_GRPC_PORT=${WUCHAT_QDRANT_GRPC_PORT:-6334}
+      - WUCHAT_QDRANT_COLLECTION_NAME=${WUCHAT_QDRANT_COLLECTION_NAME:-wuchat_docs}
+      - WUCHAT_QDRANT_API_KEY=${WUCHAT_QDRANT_API_KEY}
       
       # Embedding configuration - set in .env
       - WUCHAT_EMBEDDING_MODEL=${WUCHAT_EMBEDDING_MODEL}
@@ -88,7 +115,7 @@ services:
       
       # Chat history storage configuration - set in .env
       - WUCHAT_CHAT_STORAGE_TYPE=${WUCHAT_CHAT_STORAGE_TYPE:-sqlite}
-      - WUCHAT_CHAT_DB_PATH=${WUCHAT_CHAT_DB_PATH:-./chat_history.db}
+      - WUCHAT_CHAT_DB_PATH=${WUCHAT_CHAT_DB_PATH:-./chat_data/chat_history.db}
       - WUCHAT_CHAT_MAX_CONVERSATIONS=${WUCHAT_CHAT_MAX_CONVERSATIONS:-10000}
       - WUCHAT_CHAT_MAX_MESSAGES_PER_CONVERSATION=${WUCHAT_CHAT_MAX_MESSAGES_PER_CONVERSATION:-500}
     
@@ -99,7 +126,8 @@ services:
       # Persist Chroma database between container restarts
       - chroma_db_data:/app/chroma_db
       # Persist chat history database between container restarts
-      - chat_history_db:/app
+      # Note: Mount specific db file path, not /app (which would override application code)
+      - chat_history_db:/app/chat_data
       # Persist Hugging Face model cache (reranker, embedding models)
       # This prevents re-downloading models when container is recreated
       - huggingface_cache:/root/.cache/huggingface
@@ -114,6 +142,8 @@ services:
       start_period: 40s
 
 volumes:
+  qdrant_storage:
+    driver: local
   chroma_db_data:
     driver: local
   chat_history_db:

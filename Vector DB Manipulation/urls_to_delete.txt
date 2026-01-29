@@ -1,0 +1,8 @@
+# URLs to Delete from Vector DB
+# One URL per line
+# Lines starting with # are comments
+# URLs can be with or without https:// prefix
+
+# Example URLs:
+# https://wichita.edu/about/history.php
+# wichita.edu/admissions/apply.php
