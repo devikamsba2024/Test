@@ -27,7 +27,6 @@ from .utils import (
     extract_source_url,
     extract_used_chunks_from_answer,
     remove_chunks_used_marker,
-    remove_hallucinated_urls,
     MIN_QUERY_REWRITE_RATIO,
     QUERY_REWRITE_MAX_TOKENS
 )
@@ -316,20 +315,35 @@ REWRITTEN QUERY:"""
         # Reranking will then select the best chunks from this larger set
         final_retrieval_k = settings.MAX_RETRIEVED_CHUNKS * 2
         retrieval_k = final_retrieval_k
-
+        
+        # Hybrid search strategy: Combine semantic search (embeddings) with keyword search (BM25)
+        # This gives better results than either method alone
+        # Run BM25 keyword search first (pre-compute for reuse in hybrid search)
+        bm25_results = None
+        if settings.USE_HYBRID_SEARCH:
+            try:
+                from wuchat_rag.vectorstore import BM25_AVAILABLE
+                if BM25_AVAILABLE:
+                    bm25_results = self.vector_store._bm25_search(query, k=retrieval_k)
+                    logger.debug(f"BM25 search: {len(bm25_results) if bm25_results else 0} results")
+            except Exception as e:
+                logger.warning(f"BM25 search failed: {e}")
+                bm25_results = None
+        
         # Generate embedding for the query
         # is_query=True applies instruction prefix for BGE models (e.g., "Represent this sentence for searching...")
         # This helps the model distinguish between queries and documents
         query_embedding = self.embedding_model.embed([query], is_query=True)[0]
-
-        # Retrieve relevant chunks using native Qdrant hybrid search (dense + sparse with RRF fusion)
-        # This performs both semantic and keyword search in a single Qdrant query
+        
+        # Retrieve relevant chunks using hybrid search (semantic + keyword)
+        # Returns chunks sorted by relevance score
         retrieved = self.vector_store.retrieve(
             query_embedding=query_embedding,
             k=retrieval_k,  # Number of chunks to retrieve
             score_threshold=settings.RETRIEVAL_SCORE_THRESHOLD,  # Minimum similarity score
-            query_text=query,  # For sparse/BM25 search
-            use_hybrid=settings.USE_HYBRID_SEARCH  # Enable native hybrid search
+            query_text=query,  # Same query for BM25 keyword matching
+            use_bm25=settings.USE_HYBRID_SEARCH,  # Enable hybrid search
+            precomputed_bm25_results=bm25_results  # Reuse pre-computed BM25 results
         )
         
         logger.debug(f"Retrieved {len(retrieved)} chunks with single query hybrid search")
@@ -626,20 +640,15 @@ REWRITTEN QUERY:"""
                     # idx is 1-indexed (1 = first chunk), convert to 0-indexed for list access
                     if 1 <= idx <= len(sources):
                         filtered_sources.append(sources[idx - 1])
-
+                
                 logger.info(f"LLM identified {len(used_chunk_indices)} chunks used: {used_chunk_indices}")
                 logger.info(f"Filtered sources from {len(sources)} to {len(filtered_sources)} based on LLM's chunk identification")
                 sources = filtered_sources
-
+                
                 # Remove the CHUNKS_USED marker from the answer before returning to user
                 # This marker is used internally for source filtering but shouldn't be shown to end users
                 answer = remove_chunks_used_marker(answer)
-
-            # CRITICAL: Override hallucinated URLs with actual URLs from vector DB
-            # Remove any hallucinated URLs from LLM response
-            # URLs are now displayed separately by the frontend using source metadata
-            answer = remove_hallucinated_urls(answer)
-
+            
             return RAGResponse(
                 answer=answer,
                 sources=sources,

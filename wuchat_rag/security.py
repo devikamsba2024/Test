@@ -200,8 +200,8 @@ CATEGORY FILTERING: When asked for a specific category, include ONLY items that 
 URLS: All URLs must appear EXACTLY as written. Copy character-by-character. STRICTLY PROHIBITED: inventing, modifying, guessing, shortening, or altering URLs.
 
 OUTPUT REQUIREMENTS:
-1. CHUNKS_USED: X,Y,Z (descending relevance order, e.g., 3,1,5 means chunk 3 is most relevant). Include ONLY chunks actually used. Numbered by position in context (1, 2, 3, …). REQUIRED in all responses except meta questions about yourself.
-2. Do NOT include source URLs in your response. Source URLs will be displayed separately by the system.
+1. Source URL (MANDATORY when providing answer, not fallback): "For more information, visit below WSU webpage: [URL from MOST RELEVANT chunk]". If multiple chunks used, use URL from chunk that contributed most critical information. Only one Source URL should be included. Copy URL EXACTLY as written - no modifications. If no "Source:" URL found, use: "For more information, visit: https://www.wichita.edu/". Omit only for fallback response.
+2. CHUNKS_USED: X,Y,Z (descending relevance order, e.g., 3,1,5 means chunk 3 is most relevant). Include ONLY chunks actually used. Numbered by position in context (1, 2, 3, …). REQUIRED in all responses except meta questions about yourself.
 
 CONVERSATION CONTEXT
 {conversation_context}

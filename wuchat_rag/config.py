@@ -48,19 +48,8 @@ class Settings:
     CHUNK_OVERLAP: int = 100  # Overlap between chunks (10% of chunk size)
     
     # Vector store configuration
-    VECTORSTORE_TYPE: str = "qdrant"  # Changed from "chroma" to "qdrant"
-    CHROMA_PERSIST_DIR: Path = Path("./chroma_db")  # Legacy, kept for backward compatibility
-
-    # Qdrant configuration
-    QDRANT_HOST: str = "qdrant"  # Docker service name (use "localhost" for local development)
-    QDRANT_PORT: int = 6333
-    QDRANT_GRPC_PORT: int = 6334
-    QDRANT_COLLECTION_NAME: str = "wuchat_docs"
-    QDRANT_API_KEY: Optional[str] = None  # Optional API key for Qdrant Cloud
-
-    # Scraper hash file for incremental sync
-    # Path to JSON file containing URL hashes from scraper pipeline
-    SCRAPER_HASH_FILE: Optional[Path] = None
+    VECTORSTORE_TYPE: str = "chroma"
+    CHROMA_PERSIST_DIR: Path = Path("./chroma_db")
     
     # LLM configuration
     LLM_PROVIDER: str = "openrouter"  # Supported: openrouter, vllm
@@ -91,14 +80,9 @@ class Settings:
     LLM_MAX_RETRIES: int = 3  # Number of retries for LLM connection errors
     LLM_RETRY_DELAY_INITIAL: int = 1  # Initial retry delay in seconds (exponential backoff)
     
-    # Hybrid search configuration
-    # Note: With native Qdrant sparse vectors, RRF fusion handles ranking automatically
-    # These weights are kept for backward compatibility but unused with native hybrid search
-    HYBRID_SEARCH_SEMANTIC_WEIGHT: float = 0.7  # 70% semantic similarity (legacy)
-    HYBRID_SEARCH_BM25_WEIGHT: float = 0.3  # 30% BM25 keyword matching (legacy)
-
-    # Sparse vector model for hybrid search (used by FastEmbed)
-    SPARSE_MODEL_NAME: str = "Qdrant/bm25"  # Native BM25 tokenizer, fast and efficient
+    # Hybrid search weights (must sum to 1.0)
+    HYBRID_SEARCH_SEMANTIC_WEIGHT: float = 0.7  # 70% semantic similarity
+    HYBRID_SEARCH_BM25_WEIGHT: float = 0.3  # 30% BM25 keyword matching
     
     # Context formatting
     CONTEXT_SEPARATOR: str = "\n\n---\n\n"  # Separator between chunks in context
@@ -158,26 +142,8 @@ class Settings:
             self.CHUNK_OVERLAP = int(overlap)
         
         # Vector store
-        if vectorstore_type := os.getenv("WUCHAT_VECTORSTORE_TYPE"):
-            self.VECTORSTORE_TYPE = vectorstore_type.lower()
         if persist_dir := os.getenv("WUCHAT_CHROMA_PERSIST_DIR"):
             self.CHROMA_PERSIST_DIR = Path(persist_dir)
-
-        # Qdrant configuration
-        if qdrant_host := os.getenv("WUCHAT_QDRANT_HOST"):
-            self.QDRANT_HOST = qdrant_host
-        if qdrant_port := os.getenv("WUCHAT_QDRANT_PORT"):
-            self.QDRANT_PORT = int(qdrant_port)
-        if qdrant_grpc_port := os.getenv("WUCHAT_QDRANT_GRPC_PORT"):
-            self.QDRANT_GRPC_PORT = int(qdrant_grpc_port)
-        if qdrant_collection := os.getenv("WUCHAT_QDRANT_COLLECTION_NAME"):
-            self.QDRANT_COLLECTION_NAME = qdrant_collection
-        if qdrant_api_key := os.getenv("WUCHAT_QDRANT_API_KEY"):
-            self.QDRANT_API_KEY = qdrant_api_key
-
-        # Scraper hash file for incremental sync
-        if hash_file := os.getenv("WUCHAT_SCRAPER_HASH_FILE"):
-            self.SCRAPER_HASH_FILE = Path(hash_file)
         
         # OpenRouter
         if provider := os.getenv("WUCHAT_LLM_PROVIDER"):
