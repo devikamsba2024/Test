@@ -80,16 +80,16 @@ def extract_used_chunks_from_answer(answer: str) -> List[int]:
 
 def remove_chunks_used_marker(answer: str) -> str:
     """Remove CHUNKS_USED marker from LLM response before returning to user.
-    
+
     The CHUNKS_USED marker is used internally for source filtering but should
     not be shown to end users. This function cleans it from the response.
-    
+
     Args:
         answer: LLM response text that may contain "CHUNKS_USED: X,Y,Z"
-        
+
     Returns:
         Answer text with CHUNKS_USED marker removed
-        
+
     Example:
         Input: "Answer text. CHUNKS_USED: 3,1,5"
         Output: "Answer text."
@@ -97,6 +97,86 @@ def remove_chunks_used_marker(answer: str) -> str:
     # Remove CHUNKS_USED line (case-insensitive) and strip whitespace
     cleaned = re.sub(r'CHUNKS_USED:.*', '', answer, flags=re.IGNORECASE).strip()
     return cleaned
+
+
+def remove_hallucinated_urls(answer: str) -> str:
+    """Remove any URLs the LLM may have hallucinated in its response.
+
+    LLMs often hallucinate URLs when instructed to include source links.
+    This function removes common URL patterns from the answer so we can
+    replace them with verified URLs from the vector DB.
+
+    Args:
+        answer: LLM response text that may contain hallucinated URLs
+
+    Returns:
+        Answer text with URL references removed
+    """
+    # Remove "For more information, visit..." patterns with any URL
+    patterns = [
+        # Full patterns with URLs
+        r'For more information,?\s*visit\s*(below\s+)?(the\s+)?(WSU\s+)?webpages?:?\s*(https?://[^\s\n]+|www\.[^\s\n]+)',
+        r'For more information:?\s*(https?://[^\s\n]+|www\.[^\s\n]+)',
+        r'Visit:?\s*(https?://[^\s\n]+|www\.[^\s\n]+)',
+        r'Source:?\s*(https?://[^\s\n]+|www\.[^\s\n]+)',
+        r'\(Source:\s*(https?://[^\s\n\)]+|www\.[^\s\n\)]+)\)',
+        # Incomplete patterns (LLM stopped mid-sentence)
+        r'For more information,?\s*$',
+        r'For more information,?\s*visit\s*(below\s+)?(the\s+)?(WSU\s+)?webpages?:?\s*$',
+    ]
+
+    cleaned = answer
+    for pattern in patterns:
+        cleaned = re.sub(pattern, '', cleaned, flags=re.IGNORECASE)
+
+    # Clean up any trailing whitespace, newlines, or dangling punctuation
+    cleaned = cleaned.strip()
+    # Remove trailing commas or colons left over
+    cleaned = re.sub(r'[,:\s]+$', '', cleaned)
+
+    return cleaned
+
+
+def append_verified_source_urls(answer: str, source_urls: list, max_urls: int = 2) -> str:
+    """Append verified source URLs from vector DB to the answer.
+
+    This function adds the actual source URLs from the vector database
+    to the LLM's answer, overriding any hallucinated URLs.
+
+    Args:
+        answer: LLM response text (with hallucinated URLs already removed)
+        source_urls: List of verified source URLs from vector DB chunks
+        max_urls: Maximum number of URLs to include (default: 2)
+
+    Returns:
+        Answer text with verified source URLs appended
+    """
+    if not source_urls:
+        # No URLs available, add fallback
+        return answer + "\n\nFor more information, visit: https://www.wichita.edu/"
+
+    # Get unique URLs (preserving order from most relevant chunks)
+    unique_urls = []
+    seen = set()
+    for url in source_urls:
+        if url and url not in seen:
+            unique_urls.append(url)
+            seen.add(url)
+            if len(unique_urls) >= max_urls:
+                break
+
+    if not unique_urls:
+        return answer + "\n\nFor more information, visit: https://www.wichita.edu/"
+
+    # Build the source URL section
+    if len(unique_urls) == 1:
+        url_section = f"\n\nFor more information, visit below WSU webpage: {unique_urls[0]}"
+    else:
+        url_section = "\n\nFor more information, visit below WSU webpages:"
+        for url in unique_urls:
+            url_section += f"\n- {url}"
+
+    return answer + url_section
 
 
 
