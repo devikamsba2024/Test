@@ -11,6 +11,7 @@ from dataclasses import dataclass, asdict
 from .config import settings
 from .vectorstore import ChromaVectorStore, EmbeddingModel
 from .llm_client import LLMClient, get_llm_client
+from .cache import QueryCache, get_query_cache
 from .security import (
     validate_query,
     sanitize_query,
@@ -53,24 +54,24 @@ def is_chunk_relevant(text: str) -> bool:
 
 def is_meta_question(query: str) -> bool:
     """Detect if query is a meta question about the assistant itself.
-    
+
     Meta questions like "who are you?" should be answered directly without
     retrieving documents from the vector store. This improves response time
     and provides a better user experience.
-    
+
     Args:
         query: User query string
-        
+
     Returns:
         True if query is a meta question that should be answered directly
-        
+
     Example:
         is_meta_question("who are you?") -> True
         is_meta_question("what programs are offered?") -> False
     """
     # Normalize query to lowercase for case-insensitive pattern matching
     query_lower = query.lower().strip()
-    
+
     # Common meta question patterns (regex patterns)
     # These match questions about the assistant's identity, capabilities, or purpose
     meta_patterns = [
@@ -83,12 +84,76 @@ def is_meta_question(query: str) -> bool:
         r"tell\s+me\s+about\s+yourself",  # "tell me about yourself"
         r"describe\s+yourself",  # "describe yourself"
     ]
-    
+
     # Check if query matches any meta question pattern
     for pattern in meta_patterns:
         if re.search(pattern, query_lower):
             return True
-    
+
+    return False
+
+
+def is_casual_greeting(query: str) -> bool:
+    """Detect if query is a casual greeting or small talk.
+
+    Casual greetings like "hi", "hello", "how are you" should be answered
+    directly without retrieving documents or showing URLs.
+
+    Args:
+        query: User query string
+
+    Returns:
+        True if query is a casual greeting that should be answered directly
+
+    Example:
+        is_casual_greeting("hi") -> True
+        is_casual_greeting("hello there") -> True
+        is_casual_greeting("how are you?") -> True
+        is_casual_greeting("what programs are offered?") -> False
+    """
+    # Normalize query to lowercase and strip whitespace/punctuation
+    query_lower = query.lower().strip()
+    query_clean = re.sub(r'[^\w\s]', '', query_lower).strip()
+
+    # Exact match greetings (after removing punctuation)
+    exact_greetings = {
+        "hi", "hello", "hey", "hiya", "howdy", "greetings",
+        "good morning", "good afternoon", "good evening", "good day",
+        "morning", "afternoon", "evening",
+        "hi there", "hello there", "hey there",
+        "whats up", "what up", "sup", "wassup",
+        "yo", "hola",
+    }
+
+    if query_clean in exact_greetings:
+        return True
+
+    # Pattern-based greetings (for variations)
+    greeting_patterns = [
+        r"^hi+\s*$",  # "hiii", "hiiii"
+        r"^hey+\s*$",  # "heyyy"
+        r"^hello+\s*$",  # "hellooo"
+        r"^how\s+are\s+you",  # "how are you", "how are you doing"
+        r"^how\s+r\s+u",  # "how r u"
+        r"^how\s+do\s+you\s+do",  # "how do you do"
+        r"^how\'?s\s+it\s+going",  # "how's it going"
+        r"^what\'?s\s+up",  # "what's up"
+        r"^how\s+have\s+you\s+been",  # "how have you been"
+        r"^nice\s+to\s+meet\s+you",  # "nice to meet you"
+        r"^pleased\s+to\s+meet\s+you",  # "pleased to meet you"
+        r"^thanks?(\s+you)?$",  # "thanks", "thank you"
+        r"^thank\s+you\s+(so\s+)?much",  # "thank you so much"
+        r"^bye+\s*$",  # "bye", "byeee"
+        r"^goodbye",  # "goodbye"
+        r"^see\s+you",  # "see you"
+        r"^take\s+care",  # "take care"
+        r"^have\s+a\s+(good|nice|great)",  # "have a good day"
+    ]
+
+    for pattern in greeting_patterns:
+        if re.search(pattern, query_clean):
+            return True
+
     return False
 
 
@@ -136,26 +201,30 @@ class RAGPipeline:
         self,
         vector_store: ChromaVectorStore,
         embedding_model: EmbeddingModel,
-        llm_client: Optional[LLMClient] = None
+        llm_client: Optional[LLMClient] = None,
+        query_cache: Optional[QueryCache] = None
     ):
         """Initialize RAG pipeline.
-        
-        Sets up the three main components needed for RAG:
+
+        Sets up the four main components needed for RAG:
         - Vector store: For semantic search and document retrieval
         - Embedding model: For converting text to vectors
         - LLM client: For generating answers from retrieved context
-        
+        - Query cache: For caching query-answer pairs (Redis)
+
         Args:
             vector_store: Initialized vector store instance (ChromaDB)
             embedding_model: Initialized embedding model instance (BGE)
             llm_client: Optional LLM client (defaults to new instance from config)
+            query_cache: Optional query cache (defaults to Redis cache from config)
         """
         # Store references to core components
         self.vector_store = vector_store  # Vector database for document search
         self.embedding_model = embedding_model  # Model for text embeddings
         self.llm_client = llm_client or get_llm_client()  # LLM for answer generation
-        
-        logger.info("RAG pipeline initialized")
+        self.query_cache = query_cache or get_query_cache()  # Redis cache for query-answer pairs
+
+        logger.info(f"RAG pipeline initialized (cache enabled: {self.query_cache.enabled})")
     
     def answer_question(self, user_query: str, conversation_history: Optional[str] = None, conversation_messages: Optional[List[Dict[str, str]]] = None) -> RAGResponse:
         """Answer a question using RAG pipeline.
@@ -206,7 +275,39 @@ class RAGPipeline:
                 query=sanitized_query,
                 num_chunks_retrieved=0
             )
-        
+
+        # Check if this is a casual greeting - answer directly without retrieval or URLs
+        if is_casual_greeting(sanitized_query):
+            logger.info(f"Casual greeting detected: '{sanitize_for_logging(sanitized_query)}' - answering directly")
+            # Generate appropriate response based on greeting type
+            query_lower = sanitized_query.lower().strip()
+            if any(word in query_lower for word in ["bye", "goodbye", "see you", "take care"]):
+                greeting_response = "Goodbye! Feel free to come back if you have any questions about Wichita State University."
+            elif any(word in query_lower for word in ["thank", "thanks"]):
+                greeting_response = "You're welcome! Is there anything else I can help you with regarding Wichita State University?"
+            elif any(word in query_lower for word in ["how are you", "how r u", "how's it going", "how have you been"]):
+                greeting_response = "I'm doing well, thank you for asking! How can I help you with information about Wichita State University today?"
+            else:
+                greeting_response = "Hello! I'm WuChat Assistant. How can I help you with information about Wichita State University today?"
+            return RAGResponse(
+                answer=greeting_response,
+                sources=[],
+                query=sanitized_query,
+                num_chunks_retrieved=0
+            )
+
+        # === CACHE CHECK (before RAG pipeline) ===
+        # Try exact match first (no embedding needed, fastest path)
+        cached_response = self.query_cache.get_exact(sanitized_query)
+        if cached_response:
+            logger.info(f"Returning cached response for: '{sanitize_for_logging(sanitized_query)}'")
+            return RAGResponse(
+                answer=cached_response.get("answer", ""),
+                sources=[SourceMetadata(**s) for s in cached_response.get("sources", [])],
+                query=sanitized_query,
+                num_chunks_retrieved=cached_response.get("num_chunks_retrieved", 0)
+            )
+
         # Check if vector store has documents
         if self.vector_store.count() == 0:
             logger.warning("Vector store is empty - cannot retrieve context")
@@ -321,6 +422,21 @@ REWRITTEN QUERY:"""
         # is_query=True applies instruction prefix for BGE models (e.g., "Represent this sentence for searching...")
         # This helps the model distinguish between queries and documents
         query_embedding = self.embedding_model.embed([query], is_query=True)[0]
+
+        # Convert embedding to list for cache storage (handle both numpy array and list)
+        query_embedding_list = query_embedding.tolist() if hasattr(query_embedding, 'tolist') else list(query_embedding)
+
+        # === SEMANTIC CACHE CHECK (after embedding generation) ===
+        # Now that we have the embedding, check for semantically similar cached queries
+        cached_response = self.query_cache.get_semantic(sanitized_query, query_embedding_list)
+        if cached_response:
+            logger.info(f"Returning semantically cached response for: '{sanitize_for_logging(sanitized_query)}'")
+            return RAGResponse(
+                answer=cached_response.get("answer", ""),
+                sources=[SourceMetadata(**s) for s in cached_response.get("sources", [])],
+                query=sanitized_query,
+                num_chunks_retrieved=cached_response.get("num_chunks_retrieved", 0)
+            )
 
         # Retrieve relevant chunks using native Qdrant hybrid search (dense + sparse with RRF fusion)
         # This performs both semantic and keyword search in a single Qdrant query
@@ -640,12 +756,57 @@ REWRITTEN QUERY:"""
             # URLs are now displayed separately by the frontend using source metadata
             answer = remove_hallucinated_urls(answer)
 
-            return RAGResponse(
+            # === DEDUPLICATE AND LIMIT SOURCE URLs ===
+            # Only keep sources with unique URLs, limited to max 2 URLs
+            # This prevents duplicate URLs and excessive URL lists
+            MAX_SOURCE_URLS = 2
+            seen_urls = set()
+            deduplicated_sources = []
+            for source in sources:
+                url = source.source_url
+                # Skip sources without URLs or with duplicate URLs
+                if url and url not in seen_urls:
+                    seen_urls.add(url)
+                    deduplicated_sources.append(source)
+                    # Stop after reaching the limit
+                    if len(deduplicated_sources) >= MAX_SOURCE_URLS:
+                        break
+                elif not url and len(deduplicated_sources) < MAX_SOURCE_URLS:
+                    # Include sources without URLs only if we haven't reached limit
+                    # and only if we don't have any sources yet
+                    if not deduplicated_sources:
+                        deduplicated_sources.append(source)
+
+            logger.info(f"Deduplicated sources from {len(sources)} to {len(deduplicated_sources)} (max {MAX_SOURCE_URLS} unique URLs)")
+            sources = deduplicated_sources
+
+            # Build response object
+            response = RAGResponse(
                 answer=answer,
                 sources=sources,
                 query=sanitized_query,
                 num_chunks_retrieved=len(retrieved)
             )
+
+            # === STORE IN CACHE ===
+            # Cache the response for future identical or similar queries
+            try:
+                response_dict = {
+                    "answer": response.answer,
+                    "sources": [asdict(s) for s in response.sources],
+                    "query": response.query,
+                    "num_chunks_retrieved": response.num_chunks_retrieved
+                }
+                self.query_cache.store(
+                    query=sanitized_query,
+                    query_embedding=query_embedding_list,
+                    response=response_dict
+                )
+            except Exception as cache_error:
+                # Don't fail the request if caching fails
+                logger.warning(f"Failed to cache response: {cache_error}")
+
+            return response
         
         except Exception as e:
             # Log the full error for debugging

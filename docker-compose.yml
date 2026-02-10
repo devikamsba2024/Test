@@ -15,6 +15,22 @@ services:
       retries: 3
       start_period: 20s
 
+  redis:
+    image: redis:7-alpine
+    container_name: wuchat-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    command: redis-server --appendonly yes  # Enable persistence
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
   wuchat-rag:
     build:
       context: .
@@ -22,6 +38,8 @@ services:
     container_name: wuchat-rag
     depends_on:
       qdrant:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     ports:
       - "8501:8501"  # FastAPI
@@ -118,6 +136,14 @@ services:
       - WUCHAT_CHAT_DB_PATH=${WUCHAT_CHAT_DB_PATH:-./chat_data/chat_history.db}
       - WUCHAT_CHAT_MAX_CONVERSATIONS=${WUCHAT_CHAT_MAX_CONVERSATIONS:-10000}
       - WUCHAT_CHAT_MAX_MESSAGES_PER_CONVERSATION=${WUCHAT_CHAT_MAX_MESSAGES_PER_CONVERSATION:-500}
+
+      # Redis cache configuration - set in .env
+      - WUCHAT_CACHE_ENABLED=${WUCHAT_CACHE_ENABLED:-true}
+      - WUCHAT_REDIS_HOST=${WUCHAT_REDIS_HOST:-redis}
+      - WUCHAT_REDIS_PORT=${WUCHAT_REDIS_PORT:-6379}
+      - WUCHAT_REDIS_PASSWORD=${WUCHAT_REDIS_PASSWORD}
+      - WUCHAT_REDIS_CACHE_TTL_HOURS=${WUCHAT_REDIS_CACHE_TTL_HOURS:-24}
+      - WUCHAT_CACHE_SIMILARITY_THRESHOLD=${WUCHAT_CACHE_SIMILARITY_THRESHOLD:-0.85}
     
     volumes:
       # Mount documents folder (set DOCS_HOST_PATH in .env to your host documents folder)
@@ -143,6 +169,8 @@ services:
 
 volumes:
   qdrant_storage:
+    driver: local
+  redis_data:
     driver: local
   chroma_db_data:
     driver: local

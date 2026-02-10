@@ -72,7 +72,7 @@ class Settings:
     LOCAL_LLM_API_KEY: Optional[str] = None  # Optional bearer for secured local endpoints
     LLM_TIMEOUT_SECONDS: int = 30
     LLM_TEMPERATURE: float = 0.1  # Lower for more deterministic RAG answers
-    LLM_MAX_TOKENS: int = 1000
+    LLM_MAX_TOKENS: int = 500  # Reduced from 1000 to encourage concise responses
     
     # Retrieval configuration
     MAX_RETRIEVED_CHUNKS: int = 20  # Increased to capture more relevant chunks including program listings
@@ -116,6 +116,14 @@ class Settings:
     CHAT_DB_PATH: Path = Path("./chat_history.db")  # SQLite database path for chat sessions
     CHAT_MAX_CONVERSATIONS: int = 10000  # Maximum number of conversations to keep in database
     CHAT_MAX_MESSAGES_PER_CONVERSATION: int = 500  # Maximum messages per conversation before cleanup
+
+    # Redis cache configuration
+    CACHE_ENABLED: bool = True  # Enable query-answer caching
+    REDIS_HOST: str = "localhost"  # Redis server hostname (use "redis" for Docker)
+    REDIS_PORT: int = 6379  # Redis server port
+    REDIS_PASSWORD: Optional[str] = None  # Redis password (optional)
+    REDIS_CACHE_TTL_HOURS: int = 24  # Cache entry time-to-live in hours
+    CACHE_SIMILARITY_THRESHOLD: float = 0.85  # Minimum cosine similarity for semantic cache match (0.0-1.0)
     
     # Batch processing configuration (for memory efficiency)
     # Increased defaults for 8GB RAM systems
@@ -257,7 +265,30 @@ class Settings:
                 self.CHAT_MAX_MESSAGES_PER_CONVERSATION = int(max_msgs)
             except ValueError:
                 pass
-        
+
+        # Redis cache configuration
+        if cache_enabled := os.getenv("WUCHAT_CACHE_ENABLED"):
+            self.CACHE_ENABLED = cache_enabled.lower() in ("true", "1", "yes")
+        if redis_host := os.getenv("WUCHAT_REDIS_HOST"):
+            self.REDIS_HOST = redis_host
+        if redis_port := os.getenv("WUCHAT_REDIS_PORT"):
+            try:
+                self.REDIS_PORT = int(redis_port)
+            except ValueError:
+                pass
+        if redis_password := os.getenv("WUCHAT_REDIS_PASSWORD"):
+            self.REDIS_PASSWORD = redis_password
+        if cache_ttl := os.getenv("WUCHAT_REDIS_CACHE_TTL_HOURS"):
+            try:
+                self.REDIS_CACHE_TTL_HOURS = int(cache_ttl)
+            except ValueError:
+                pass
+        if similarity_threshold := os.getenv("WUCHAT_CACHE_SIMILARITY_THRESHOLD"):
+            try:
+                self.CACHE_SIMILARITY_THRESHOLD = float(similarity_threshold)
+            except ValueError:
+                pass
+
         # Chunking configuration
         if chunk_size := os.getenv("WUCHAT_CHUNK_SIZE"):
             self.CHUNK_SIZE = int(chunk_size)

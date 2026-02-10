@@ -255,7 +255,8 @@ def main():
         logging.getLogger().setLevel(logging.DEBUG)
 
     # Get configuration from environment
-    docs_root = Path(os.getenv("DOCS_HOST_PATH", "/mnt/hdd1/wuchat_docs"))
+    #docs_root = Path(os.getenv("DOCS_HOST_PATH", "/mnt/hdd1/wuchat_docs"))
+    docs_root = Path("/mnt/hdd1/scrapes/Scraper/v3_with_PDFs_Scraped data")
     hash_file = Path(os.getenv("WUCHAT_SCRAPER_HASH_FILE", "/mnt/hdd1/scrapes/url_hashes.json"))
     # For standalone scripts running outside Docker, default to localhost
     qdrant_host = os.getenv("WUCHAT_QDRANT_HOST", "localhost")
