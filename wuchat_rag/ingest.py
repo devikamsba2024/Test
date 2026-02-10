@@ -33,8 +33,6 @@ class DocumentChunk:
     start_char: Optional[int] = None
     end_char: Optional[int] = None
     headings: Optional[List[str]] = None  # Heading hierarchy (e.g., ["# Main", "## Section", "### Subsection"])
-    content_hash: Optional[str] = None  # SHA256 hash of source document (for incremental sync)
-    file_path: Optional[str] = None  # Relative file path from docs root (e.g., "about/history.md")
 
 
 def clean_markdown_text(text: str) -> str:
@@ -709,18 +707,17 @@ def chunk_text_pdf(
     return chunks
 
 
-def load_documents_from_folder(docs_folder: Optional[Path] = None, hash_registry=None) -> List[DocumentChunk]:
+def load_documents_from_folder(docs_folder: Optional[Path] = None) -> List[DocumentChunk]:
     """Load all Markdown and PDF documents from the configured folder and chunk them.
-
+    
     Recursively searches subdirectories for .md and .pdf files.
-
+    
     Args:
         docs_folder: Optional override for docs folder (must be within allowed path)
-        hash_registry: Optional HashRegistry instance for content hash lookup
-
+        
     Returns:
         List of all document chunks ready for embedding
-
+        
     Security: Only loads from configured DOCS_ROOT, no arbitrary paths.
     """
     if docs_folder is None:
@@ -729,16 +726,6 @@ def load_documents_from_folder(docs_folder: Optional[Path] = None, hash_registry
         # Security: Validate path is safe (prevent directory traversal)
         from .security import validate_path_safe
         docs_folder = validate_path_safe(settings.DOCS_ROOT, str(docs_folder.relative_to(settings.DOCS_ROOT)))
-
-    # Initialize hash registry for content hash lookup if not provided
-    if hash_registry is None:
-        try:
-            from .hash_sync import get_hash_registry
-            hash_registry = get_hash_registry()
-            hash_registry.load()
-        except Exception as e:
-            logger.warning(f"Could not load hash registry: {e}. Chunks will not have content_hash.")
-            hash_registry = None
     
     if not docs_folder.exists():
         logger.warning(f"Documents folder does not exist: {docs_folder}")
@@ -773,23 +760,14 @@ def load_documents_from_folder(docs_folder: Optional[Path] = None, hash_registry
         try:
             # Extract text and Source URL (get raw text for header splitting)
             raw_text, source_url = load_markdown(md_file, return_raw=True)
-
+            
             # Get relative path for source file name (to include subdirectory info)
             try:
                 rel_path = md_file.relative_to(docs_folder)
                 source_file = safe_filename(str(rel_path).replace("/", "_"))
-                file_path = str(rel_path)  # Keep original relative path with slashes
             except ValueError:
                 source_file = safe_filename(md_file.name)
-                file_path = md_file.name
-
-            # Look up content hash from hash registry using source URL
-            content_hash = None
-            if hash_registry and source_url:
-                content_hash = hash_registry.get_hash(source_url)
-                if content_hash:
-                    logger.debug(f"Found content hash for {source_url}: {content_hash[:16]}...")
-
+            
             # Chunk the text (markdown-optimized chunking with Source URL)
             # Pass raw text so headers can be detected before cleaning
             file_chunks = chunk_text_markdown(
@@ -800,12 +778,7 @@ def load_documents_from_folder(docs_folder: Optional[Path] = None, hash_registry
                 source_url=source_url,
                 is_raw_text=True
             )
-
-            # Add content_hash and file_path to all chunks from this file
-            for chunk in file_chunks:
-                chunk.content_hash = content_hash
-                chunk.file_path = file_path
-
+            
             all_chunks.extend(file_chunks)
             logger.info(f"Created {len(file_chunks)} chunks from {md_file.name}")
             
@@ -818,16 +791,14 @@ def load_documents_from_folder(docs_folder: Optional[Path] = None, hash_registry
         try:
             # Extract text from PDF
             text, source_url = load_pdf(pdf_file)
-
+            
             # Get relative path for source file name
             try:
                 rel_path = pdf_file.relative_to(docs_folder)
                 source_file = safe_filename(str(rel_path).replace("/", "_"))
-                file_path = str(rel_path)  # Keep original relative path with slashes
             except ValueError:
                 source_file = safe_filename(pdf_file.name)
-                file_path = pdf_file.name
-
+            
             # Chunk the text (standard chunking for PDFs)
             file_chunks = chunk_text_pdf(
                 text=text,
@@ -835,11 +806,7 @@ def load_documents_from_folder(docs_folder: Optional[Path] = None, hash_registry
                 chunk_overlap=settings.CHUNK_OVERLAP,
                 source_file=source_file
             )
-
-            # Add file_path to all chunks from this file (PDFs don't have content_hash)
-            for chunk in file_chunks:
-                chunk.file_path = file_path
-
+            
             all_chunks.extend(file_chunks)
             logger.info(f"Created {len(file_chunks)} chunks from {pdf_file.name}")
             
